@@ -31,7 +31,7 @@ make a small test scene in Blender and show me the picture.
 | [ChatGPT](https://chatgpt.com) (Astra agents) | Sound effects, built from real recordings | Paid plan |
 | [FFmpeg](https://ffmpeg.org) | Puts pictures and sound together | Free |
 
-The short list for Claude is in [TOOLS.md](TOOLS.md). All models, scans and sounds are in [ASSETS.md](ASSETS.md).
+The short list for Claude is in [TOOLS.md](TOOLS.md). All models, scans and sounds are in [ASSETS.md](ASSETS.md). The credits of the whole video are in [CREDITS.md](CREDITS.md).
 
 ## What your computer needs
 
