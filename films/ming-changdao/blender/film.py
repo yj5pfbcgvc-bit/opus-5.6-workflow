@@ -23,7 +23,7 @@ def closest(p1,q1,p2,q2):
     return best
 def build(static_only=False):
     bpy.ops.wm.read_factory_settings(use_empty=True);S=bpy.context.scene;S.render.fps=24;S.frame_start=1;S.frame_end=ch.END
-    a.M('timber',(.13,.085,.055),(.04,.026,.018),tex='wood.png',ts=1.2,uv='obj',rough=(.6,.9),bump=.9,grime=.6,dist=.008,wet=.1)
+    a.M('timber',(.62,.50,.42),(.28,.22,.18),scan='medieval_wood',ts=1.15,uv='obj',rough=(.8,1.),bump=.9,grime=.6,dist=.015,wet=.1)
     env.build()
     Fr=range(1,ch.END+1);info={'sparks':[],'blood':[],'wound':{},'wound_rest':{'A':[.13,-.16,1.43],'B':[.13,-.25,1.20],'C':[.10,-.24,1.36]}}
     cu=[ch.cam(f,False) for f in Fr];cs=[ch.cam(f) for f in Fr]

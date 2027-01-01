@@ -8,9 +8,11 @@ def img(p,data=True):
     return i
 def M(name,c1,c2=None,rough=(.55,.85),metal=0.,tex=None,ts=.2,mc=(.45,.43,.40),mr=.38,bump=.4,grime=.5,wet=.0,sss=0.,ns=6.,uv='cyl',pic=None,clear=0.,dist=.004,scan=None):
     """layered PBR material: noise colour variation, mud towards the feet, optional tile mask (R=metal,G=height,B=wear)"""
-    m=bpy.data.materials.get(name)
-    if m:return m
-    m=bpy.data.materials.new(name);m.use_nodes=True;t=m.node_tree;n=t.nodes;L=t.links.new;b=n['Principled BSDF']
+    key=repr((c1,c2,rough,metal,tex,ts,mc,mr,bump,grime,wet,sss,ns,uv,pic,clear,dist,scan));m=bpy.data.materials.get(name)
+    if m:
+        if m.get('key')!=key:print('WARNING material',name,'already exists with other settings')
+        return m
+    m=bpy.data.materials.new(name);m.use_nodes=True;m['key']=key;t=m.node_tree;n=t.nodes;L=t.links.new;b=n['Principled BSDF']
     c2=c2 or tuple(x*.45 for x in c1)
     A=n.new('ShaderNodeAttribute');A.attribute_name='rest'
     co=A.outputs['Vector'] if uv!='obj' else None

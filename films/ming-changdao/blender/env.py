@@ -114,7 +114,7 @@ def cards(name,k,pts):
         for l,q in zip(p.loop_indices,((0,0),(1,0),(1,1),(0,1))):uv.data[l].uv=q
     return o
 def banner(name,x,y,H,col,text=None):
-    wood=M('shaft',(.16,.075,.04),(.06,.03,.02))
+    wood=M('shaft',(.16,.075,.04),(.06,.03,.02),rough=(.35,.6),bump=.3,ns=25,grime=.3,wet=.2)
     logs(name+'_pole',[((x,y,-.1),(x+.05,y,H),.035)],wood)
     nx,nz=26,36;w,h=1.05,1.9;V=[];F=[]
     for j in range(nz+1):
