@@ -6,9 +6,9 @@ def img(p,data=True):
     i=bpy.data.images.load(p,check_existing=True)
     if data:i.colorspace_settings.name='Non-Color'
     return i
-def M(name,c1,c2=None,rough=(.55,.85),metal=0.,tex=None,ts=.2,mc=(.45,.43,.40),mr=.38,bump=.4,grime=.5,wet=.0,sss=0.,ns=6.,uv='cyl',pic=None,clear=0.,dist=.004,scan=None):
+def M(name,c1,c2=None,rough=(.55,.85),metal=0.,tex=None,ts=.2,mc=(.45,.43,.40),mr=.38,bump=.4,grime=.5,wet=.0,sss=0.,ns=6.,uv='cyl',pic=None,clear=0.,dist=.004,scan=None,sat=1.,val=1.,fab=None,hem=0.):
     """layered PBR material: noise colour variation, mud towards the feet, optional tile mask (R=metal,G=height,B=wear)"""
-    key=repr((c1,c2,rough,metal,tex,ts,mc,mr,bump,grime,wet,sss,ns,uv,pic,clear,dist,scan));m=bpy.data.materials.get(name)
+    key=repr((c1,c2,rough,metal,tex,ts,mc,mr,bump,grime,wet,sss,ns,uv,pic,clear,dist,scan,sat,val,fab,hem));m=bpy.data.materials.get(name)
     if m:
         if m.get('key')!=key:print('WARNING material',name,'already exists with other settings')
         return m
@@ -43,8 +43,18 @@ def M(name,c1,c2=None,rough=(.55,.85),metal=0.,tex=None,ts=.2,mc=(.45,.43,.40),m
         mp=n.new('ShaderNodeMapping');mp.inputs['Scale'].default_value=(1/ts,)*3;L(tc.outputs['Object'],mp.inputs[0]);sm={}
         for k_ in('diff','rough','disp'):
             I=n.new('ShaderNodeTexImage');I.image=img(f'/home/user/work/ph/{scan}/{scan}_{k_}_2k.jpg',k_!='diff');I.projection='BOX';I.projection_blend=.25;L(mp.outputs[0],I.inputs[0]);sm[k_]=I.outputs[0]
+        if sat!=1 or val!=1:hs=n.new('ShaderNodeHueSaturation');hs.inputs['Saturation'].default_value=sat;hs.inputs['Value'].default_value=val;L(sm['diff'],hs.inputs['Color']);sm['diff']=hs.outputs[0]
         x=n.new('ShaderNodeMix');x.data_type='RGBA';x.blend_type='MULTIPLY';x.inputs[0].default_value=1;L(sm['diff'],x.inputs[6]);L(col,x.inputs[7]);col=x.outputs[2]
         a_=n.new('ShaderNodeMath');a_.operation='MULTIPLY';L(sm['rough'],a_.inputs[0]);L(ro,a_.inputs[1]);ro=a_.outputs[0];h=sm['disp']
+    fh=None
+    if fab:   # fine scan (linen, hessian, leather) laid over the garment in rest space: thread relief and uneven dye
+        mp=n.new('ShaderNodeMapping');mp.inputs['Scale'].default_value=(1/fab[1],)*3;L(A.outputs['Vector'],mp.inputs[0])
+        I=n.new('ShaderNodeTexImage');I.image=img(f'/home/user/work/ph/{fab[0]}/{fab[0]}_disp_2k.jpg');I.projection='BOX';I.projection_blend=.3;L(mp.outputs[0],I.inputs[0]);fh=I.outputs[0]
+        f_=n.new('ShaderNodeMapRange');f_.inputs[1].default_value=fab[2];f_.inputs[2].default_value=fab[3];f_.inputs[3].default_value=.45;f_.inputs[4].default_value=1.25;L(fh,f_.inputs[0])
+        x=n.new('ShaderNodeMix');x.data_type='RGBA';x.blend_type='MULTIPLY';x.inputs[0].default_value=1;L(col,x.inputs[6]);L(f_.outputs[0],x.inputs[7]);col=x.outputs[2]
+        N3=n.new('ShaderNodeTexNoise');N3.inputs['Scale'].default_value=4.5;N3.inputs['Detail'].default_value=9;N3.inputs['Roughness'].default_value=.7;L(A.outputs['Vector'],N3.inputs['Vector'])
+        w_=n.new('ShaderNodeMapRange');w_.inputs[1].default_value=.52;w_.inputs[2].default_value=.68;w_.inputs[4].default_value=.30;L(N3.outputs['Fac'],w_.inputs[0]);col=mixc(w_.outputs[0],col,tuple(.55*x+.07 for x in c1))   # worn, faded dye
+        v_=n.new('ShaderNodeMapRange');v_.inputs[1].default_value=.50;v_.inputs[2].default_value=.40;v_.inputs[4].default_value=.62;L(N3.outputs['Fac'],v_.inputs[0]);col=mixc(v_.outputs[0],col,tuple(.28*x for x in c1));ro=mixf(v_.outputs[0],ro,.34)   # soaked by rain
     if tex:
         I=n.new('ShaderNodeTexImage');I.image=img(G+tex);L(src,I.inputs[0])
         if uv=='obj':I.projection='BOX';I.projection_blend=.25
@@ -54,6 +64,11 @@ def M(name,c1,c2=None,rough=(.55,.85),metal=0.,tex=None,ts=.2,mc=(.45,.43,.40),m
             
         else:
             x=n.new('ShaderNodeMix');x.data_type='RGBA';x.blend_type='MULTIPLY';x.inputs[0].default_value=.75;L(col,x.inputs[6]);L(S.outputs[1],x.inputs[7]);col=x.outputs[2]
+    if hem:   # mud thrown up from the road, by height on the garment and not by world height
+        g=n.new('ShaderNodeSeparateXYZ');L(A.outputs['Vector'],g.inputs[0]);a=n.new('ShaderNodeMapRange');a.inputs[1].default_value=.36;a.inputs[2].default_value=.62;a.inputs[3].default_value=.24;a.inputs[4].default_value=-.125;L(g.outputs[2],a.inputs[0])
+        N4=n.new('ShaderNodeTexNoise');N4.inputs['Scale'].default_value=26;N4.inputs['Detail'].default_value=6;N4.inputs['Roughness'].default_value=.62;L(A.outputs['Vector'],N4.inputs['Vector'])
+        q=n.new('ShaderNodeMath');q.operation='ADD';L(a.outputs[0],q.inputs[0]);L(N4.outputs['Fac'],q.inputs[1]);z_=n.new('ShaderNodeMapRange');z_.inputs[1].default_value=.55;z_.inputs[2].default_value=.64;z_.inputs[4].default_value=hem;L(q.outputs[0],z_.inputs[0]);on=n.new('ShaderNodeMath');on.operation='GREATER_THAN';on.inputs[1].default_value=.001;L(g.outputs[2],on.inputs[0]);on2=n.new('ShaderNodeMath');on2.operation='MULTIPLY';L(z_.outputs[0],on2.inputs[0]);L(on.outputs[0],on2.inputs[1]);z_=on2   # not on parts modelled round their own origin
+        col=mixc(z_.outputs[0],col,(.026,.018,.012));ro=mixf(z_.outputs[0],ro,.30)
     if grime:
         g=n.new('ShaderNodeSeparateXYZ');geo=n.new('ShaderNodeNewGeometry');L(geo.outputs['Position'],g.inputs[0])
         a=n.new('ShaderNodeMapRange');a.inputs[1].default_value=.05;a.inputs[2].default_value=1.1;a.inputs[3].default_value=grime*1.5;a.inputs[4].default_value=grime*.25;L(g.outputs[2],a.inputs[0])
@@ -65,6 +80,7 @@ def M(name,c1,c2=None,rough=(.55,.85),metal=0.,tex=None,ts=.2,mc=(.45,.43,.40),m
     if met:L(met,b.inputs['Metallic'])
     else:b.inputs['Metallic'].default_value=metal
     bp=n.new('ShaderNodeBump');bp.inputs['Strength'].default_value=bump;bp.inputs['Distance'].default_value=dist;L(h,bp.inputs['Height']);L(bp.outputs[0],b.inputs['Normal'])
+    if fh:b2=n.new('ShaderNodeBump');b2.inputs['Strength'].default_value=.9;b2.inputs['Distance'].default_value=fab[4];L(fh,b2.inputs['Height']);L(bp.outputs[0],b2.inputs['Normal']);L(b2.outputs[0],b.inputs['Normal'])
     if wet:b.inputs['Coat Weight'].default_value=wet;b.inputs['Coat Roughness'].default_value=.12
     if sss:b.inputs['Subsurface Weight'].default_value=sss;b.inputs['Subsurface Radius'].default_value=(1,.3,.15);b.inputs['Subsurface Scale'].default_value=.008
     return m
@@ -175,6 +191,8 @@ def shield(name):
         v=V[l.vertex_index];uv.data[l.index].uv=(v[0]+.42,v[2]+.42)
     s=o.modifiers.new('s','SOLIDIFY');s.thickness=.014;return o
 # ---------------------------------------------------------------- soldier
+# scan, size in metres, dark and light level of the height map, relief in metres
+FAB={'linen':('rough_linen',.27,.24,.64,.0014),'hessian':('hessian_230',.27,.22,.80,.0018),'leather':('brown_leather',.40,.30,.75,.0010)}
 def skin_detail(m):
     """finger creases, nails and dirt"""
     t=m.node_tree;n=t.nodes;L=t.links.new;b=n['Principled BSDF'];A=next(x for x in n if x.type=='ATTRIBUTE')
@@ -183,12 +201,45 @@ def skin_detail(m):
     V=n.new('ShaderNodeTexVoronoi');V.feature='DISTANCE_TO_EDGE';V.inputs['Scale'].default_value=420;L(A.outputs['Vector'],V.inputs['Vector'])
     W=n.new('ShaderNodeTexNoise');W.inputs['Scale'].default_value=130;W.inputs['Detail'].default_value=5;L(A.outputs['Vector'],W.inputs['Vector'])
     a=n.new('ShaderNodeMath');a.operation='MULTIPLY_ADD';L(V.outputs['Distance'],a.inputs[0]);a.inputs[1].default_value=1.3;L(W.outputs['Fac'],a.inputs[2])
-    bp=n.new('ShaderNodeBump');bp.inputs['Strength'].default_value=.30;bp.inputs['Distance'].default_value=.0007;L(a.outputs[0],bp.inputs['Height'])
+    bp=n.new('ShaderNodeBump');bp.inputs['Strength'].default_value=.30;bp.inputs['Distance'].default_value=.0011;L(a.outputs[0],bp.inputs['Height'])
     old=b.inputs['Normal'].links[0].from_node;L(old.outputs[0],bp.inputs['Normal']);L(bp.outputs[0],b.inputs['Normal'])
     c=b.inputs['Base Color'].links[0].from_socket
     d=n.new('ShaderNodeMapRange');d.inputs[1].default_value=.38;d.inputs[2].default_value=.60;d.inputs[3].default_value=.34;d.inputs[4].default_value=0;L(W.outputs['Fac'],d.inputs[0])
     x=n.new('ShaderNodeMix');x.data_type='RGBA';L(d.outputs[0],x.inputs[0]);L(c,x.inputs[6]);x.inputs[7].default_value=(.085,.045,.028,1)
-    N=tex('mpfb_fingernails.jpg');y=n.new('ShaderNodeMix');y.data_type='RGBA';L(N.outputs[0],y.inputs[0]);L(x.outputs[2],y.inputs[6]);y.inputs[7].default_value=(.42,.27,.20,1);L(y.outputs[2],b.inputs['Base Color'])
+    N=tex('mpfb_fingernails.jpg');y=n.new('ShaderNodeMix');y.data_type='RGBA';L(N.outputs[0],y.inputs[0]);L(x.outputs[2],y.inputs[6]);y.inputs[7].default_value=(.42,.27,.20,1);
+    # baked anatomy (handmap.py): tendons, veins, knuckle folds, nail dirt; neutral outside the hands
+    import json as js_;cr=js_.load(open(G+'hand_crop.json'));U=n.new('ShaderNodeUVMap');U.uv_map='UVMap';mp=n.new('ShaderNodeMapping');mp.vector_type='TEXTURE';mp.inputs['Location'].default_value=(cr[0],cr[1],0);mp.inputs['Scale'].default_value=(cr[2],cr[2],1);L(U.outputs[0],mp.inputs[0])
+    hh,hm=[n.new('ShaderNodeTexImage') for _ in(0,1)];hh.image=img(G+'hand_h.png');hm.image=img(G+'hand_m.png')
+    for I in(hh,hm):I.extension='EXTEND';L(mp.outputs[0],I.inputs[0])
+    S=n.new('ShaderNodeSeparateColor');L(hm.outputs[0],S.inputs[0]);cc=y.outputs[2]
+    for o_,bc,k_ in((S.outputs[0],(.45,.12,.08),.75),(S.outputs[2],(.19,.16,.15),.50),(S.outputs[1],(.060,.036,.023),.95)):
+        q=n.new('ShaderNodeMath');q.operation='MULTIPLY';q.inputs[1].default_value=k_;L(o_,q.inputs[0]);x=n.new('ShaderNodeMix');x.data_type='RGBA';L(q.outputs[0],x.inputs[0]);L(cc,x.inputs[6]);x.inputs[7].default_value=(*bc,1);cc=x.outputs[2]
+    L(cc,b.inputs['Base Color'])
+    b3=n.new('ShaderNodeBump');b3.inputs['Strength'].default_value=1;b3.inputs['Distance'].default_value=.0075;L(hh.outputs[0],b3.inputs['Height']);L(old.outputs[0],b3.inputs['Normal']);L(b3.outputs[0],bp.inputs['Normal'])
+    # rain: wet patches and drops, dry skin between them
+    R_=n.new('ShaderNodeTexNoise');R_.inputs['Scale'].default_value=38;R_.inputs['Detail'].default_value=5;L(A.outputs['Vector'],R_.inputs['Vector']);w=n.new('ShaderNodeMapRange');w.inputs[1].default_value=.47;w.inputs[2].default_value=.56;L(R_.outputs['Fac'],w.inputs[0])
+    dr=n.new('ShaderNodeTexVoronoi');dr.inputs['Scale'].default_value=150;L(A.outputs['Vector'],dr.inputs['Vector']);dm=n.new('ShaderNodeMapRange');dm.inputs[1].default_value=.30;dm.inputs[2].default_value=.16;L(dr.outputs['Distance'],dm.inputs[0])
+    mx=n.new('ShaderNodeMath');mx.operation='MAXIMUM';L(w.outputs[0],mx.inputs[0]);L(dm.outputs[0],mx.inputs[1])
+    rr=n.new('ShaderNodeMix');L(mx.outputs[0],rr.inputs[0]);rr.inputs[2].default_value=.62;rr.inputs[3].default_value=.24;L(rr.outputs[0],b.inputs['Roughness']);cw=n.new('ShaderNodeMath');cw.operation='MULTIPLY';cw.inputs[1].default_value=.85;L(mx.outputs[0],cw.inputs[0]);L(cw.outputs[0],b.inputs['Coat Weight'])
+def wear(m):
+    """rust blooms and long scratches on the arm guard plates"""
+    if m.get('worn'):return
+    m['worn']=1;t=m.node_tree;n=t.nodes;L=t.links.new;b=n['Principled BSDF'];A=next(x for x in n if x.type=='ATTRIBUTE')
+    def mix(sock,f,v):
+        c=sock=='Base Color';x=n.new('ShaderNodeMix');i=b.inputs[sock]
+        if c:x.data_type='RGBA'
+        a,bb=(x.inputs[6],x.inputs[7]) if c else (x.inputs[2],x.inputs[3])
+        if i.links:L(i.links[0].from_socket,a)
+        else:a.default_value=i.default_value
+        bb.default_value=v;L(f,x.inputs[0]);L(x.outputs[2] if c else x.outputs[0],i)
+    N=n.new('ShaderNodeTexNoise');N.inputs['Scale'].default_value=24;N.inputs['Detail'].default_value=10;N.inputs['Roughness'].default_value=.72;L(A.outputs['Vector'],N.inputs['Vector'])
+    r=n.new('ShaderNodeMapRange');r.inputs[1].default_value=.53;r.inputs[2].default_value=.63;r.inputs[4].default_value=.85;L(N.outputs['Fac'],r.inputs[0])
+    mix('Base Color',r.outputs[0],(.105,.042,.018,1));mix('Roughness',r.outputs[0],.88);mix('Metallic',r.outputs[0],.1)
+    f=None
+    for rot,sc in(((.5,.3,.9),(420,9,420)),((1.3,.2,.1),(9,360,360))):
+        mp=n.new('ShaderNodeMapping');mp.inputs['Rotation'].default_value=rot;mp.inputs['Scale'].default_value=sc;L(A.outputs['Vector'],mp.inputs[0]);S=n.new('ShaderNodeTexNoise');S.inputs['Scale'].default_value=1;S.inputs['Detail'].default_value=2;L(mp.outputs[0],S.inputs['Vector'])
+        q=n.new('ShaderNodeMapRange');q.inputs[1].default_value=.70;q.inputs[2].default_value=.76;q.inputs[4].default_value=.8;L(S.outputs['Fac'],q.inputs[0])
+        mix('Base Color',q.outputs[0],(.46,.45,.43,1));mix('Roughness',q.outputs[0],.30);mix('Metallic',q.outputs[0],1.)
 def soldier(name,coat=(.17,.025,.018),helmet='li',face=True,maxw=0.,old=0.,only_arms=False,stud=(.50,.38,.18)):
     P=shape(old=old,maxw=maxw);A=armature(name,P);B=human;O=[]
     J=human.joints(P);W={}
@@ -203,10 +254,10 @@ def soldier(name,coat=(.17,.025,.018),helmet='li',face=True,maxw=0.,old=0.,only_
     first=bpy.data.materials.get('skin') is None
     skin=M('skin',(.50,.30,.20),(.38,.205,.13),rough=(.38,.6),bump=.15,ns=22,sss=.12,grime=.25,dist=.0008,wet=.15)
     if first:skin_detail(skin)
-    cloth=M('under'+ck,tuple(.35*x+.02 for x in coat),tex='weave.png',ts=.12,rough=(.7,.95),bump=.6,dist=.006,wet=.08)
-    trou=M('trousers',(.055,.05,.048),(.025,.022,.02),tex='weave.png',ts=.15,rough=(.7,.95),bump=.6,dist=.006)
-    lea=M('leather',(.055,.032,.02),(.02,.012,.008),rough=(.35,.6),bump=.5,ns=28,dist=.002,wet=.2)
-    coatm=M('brig'+ck,coat,tex='studs.png',ts=.19,mc=stud,mr=.36,rough=(.75,.95),bump=.8,dist=.006,wet=.04)
+    cloth=M('under'+ck,tuple(.35*x+.02 for x in coat),tex='weave.png',ts=.12,rough=(.7,.95),bump=.6,dist=.006,wet=.08,fab=FAB['linen'])
+    trou=M('trousers',(.055,.05,.048),(.025,.022,.02),tex='weave.png',ts=.15,rough=(.7,.95),bump=.6,dist=.006,fab=FAB['hessian'],hem=.9)
+    lea=M('leather',(.055,.032,.02),(.02,.012,.008),rough=(.35,.6),bump=.5,ns=28,dist=.002,wet=.2,fab=FAB['leather'],hem=.7)
+    coatm=M('brig'+ck,coat,tex='studs.png',ts=.19,mc=stud,mr=.36,rough=(.75,.95),bump=.8,dist=.006,wet=.04,fab=FAB['linen'],hem=.82,grime=.20)
     lame=M('lames',(.03,.02,.015),tex='lames.png',ts=.17,mc=(.30,.29,.28),mr=.34,rough=(.6,.8),bump=1.,dist=.008,wet=.15)
     fc=np.array([0,P[:,1][hd>.9].min(),0]);eyez=J['head'][0][2]
     BTI=sorted({v for f,g_ in zip(B.BASE[2],B.BASE[4]) if g_=='helper-tights' for v in f})
@@ -227,7 +278,7 @@ def soldier(name,coat=(.17,.025,.018),helmet='li',face=True,maxw=0.,old=0.,only_
             r0,r1=np.interp([gs[i],gs[i+1]],gs,rr)+.0115;e0,e1=gs[i],gs[i+1]
             for tt,r_ in((e0,r0-.0025),(e0+.0035,r0+.0020),(e1-.0125,r1+.0052),(e1-.0055,r1+.0058),(e1-.0040,r1-.0025)):R_.append([vp(tt,r_,k) for k in ang])
         V,F=loft(R_,True,False)
-        pl=M('plate',(.17,.165,.158),(.07,.06,.052),rough=(.50,.74),metal=1.,bump=.45,ns=38,grime=.55,dist=.0012);lip=M('plate_lip',(.42,.41,.39),(.22,.20,.18),rough=(.34,.52),metal=1.,bump=.3,ns=60,grime=.25,dist=.0006);gap=M('plate_gap',(.012,.010,.008),(.006,.005,.004),rough=(.85,.95),bump=0,grime=0)
+        pl=M('plate',(.20,.195,.185),(.085,.072,.060),rough=(.34,.62),metal=1.,bump=.6,ns=38,grime=.45,dist=.0012);wear(pl);lip=M('plate_lip',(.42,.41,.39),(.22,.20,.18),rough=(.34,.52),metal=1.,bump=.3,ns=60,grime=.25,dist=.0006);gap=M('plate_gap',(.012,.010,.008),(.006,.005,.004),rough=(.85,.95),bump=0,grime=0)
         g=mesh(c+'guard_'+q,V,F,pl);g.data.materials.append(lip);g.data.materials.append(gap)
         g.data.polygons.foreach_set('material_index',[{0:2,1:0,2:1,3:2,4:2}[(n_//nA)%5] for n_ in range(len(F))])
         sh_=g.data.attributes.new('sharp_edge','BOOLEAN','EDGE');sh_.data.foreach_set('value',[e.vertices[0]//nA==e.vertices[1]//nA for e in g.data.edges])

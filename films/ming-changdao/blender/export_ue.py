@@ -1,7 +1,8 @@
 import sys;sys.path.insert(0,'/home/user/work/src')
-import bpy,numpy as np,json,os,shutil
+import bpy,numpy as np,json,os,shutil,ast
+from PIL import Image
 O='/home/user/work/ue/SourceAssets/';G='/home/user/work/gen/'
-bpy.ops.wm.open_mainfile(filepath='/home/user/work/film_v4c.blend');S=bpy.context.scene;S.frame_set(1)
+bpy.ops.wm.open_mainfile(filepath='/home/user/work/film_v5l.blend');S=bpy.context.scene;S.frame_set(1)
 import addon_utils;addon_utils.enable('io_scene_fbx')
 # ---- materials as plain data
 def spec(m):
@@ -16,7 +17,31 @@ def spec(m):
             d['tex']=f2;d['alpha']=bool(x.outputs[1].links);d['mask']=src.startswith(G)
         if x.type=='MAPPING':d['ts']=1/x.inputs['Scale'].default_value[0]
         if x.type=='MIX' and x.data_type=='RGBA' and not x.inputs[7].is_linked and d.get('mask'):d.setdefault('inlay',list(x.inputs[7].default_value)[:3])
+    if 'key' in m:   # made by assets.M: read its own arguments instead of guessing from the node tree
+        k=dict(zip('c1 c2 rough metal tex ts mc mr bump grime wet sss ns uv pic clear dist scan sat val fab hem'.split(),ast.literal_eval(m['key'])))
+        d.update(rough=list(k['rough']),base=list(k['c1']),base2=list(k['c2'] or [x*.45 for x in k['c1']]),metal=k['metal']);f=k['tex'] or (k['scan'] and k['scan']+'_diff_2k.jpg')
+        for q in('tex','ts','mask','alpha','inlay'):d.pop(q,None)
+        if m.name.startswith('skin'):
+            d.update(tex='skin_tint.png',alpha=False,mask=False,ts=1.)
+        elif f:
+            src=G+f if k['tex'] else f"/home/user/work/ph/{k['scan']}/{f}"
+            if k['sat']!=1 or k['val']!=1:   # same grey-down as the hue/saturation node, in linear light
+                f=f.replace('_diff_','_grey_diff_');a=(np.asarray(Image.open(src).convert('RGB'))/255.)**2.2;g=a.max(2,keepdims=True);Image.fromarray((np.clip((g+(a-g)*k['sat'])*k['val'],0,1)**(1/2.2)*255).astype(np.uint8)).save(O+f,quality=93)
+            elif not os.path.exists(O+f):shutil.copy(src,O+f)
+            d.update(tex=f,ts=k['ts'],alpha=False,mask=bool(k['tex']))
+            if k['tex'] in('studs.png','lames.png'):d['inlay']=list(k['mc'])
+        elif k['pic']:raise SystemExit('pic material not handled '+m.name)
     return d
+def skin_maps():
+    """hand detail (handmap.py) laid out in the full body uv: colour multiplier and normal"""
+    n=4096;c=json.load(open(G+'hand_crop.json'));x0,y0,w=[int(round(v*n)) for v in c];M_=np.asarray(Image.open(G+'hand_m.png').convert('RGB').resize((w,w),Image.LANCZOS))/255.;T=np.ones((n,n,3))
+    t=np.ones((w,w,3))
+    for q,col,a in((0,(.9,.45,.42),.75),(2,(.38,.58,.85),.72),(1,(.11,.11,.11),.95)):z=(M_[...,q]*a)[...,None];t=t*(1-z)+np.array(col)*z*t.max(2,keepdims=True)
+    ya=n-y0-w;T[ya:ya+w,x0:x0+w]=t;Image.fromarray((np.clip(T,0,1)**(1/2.2)*255).astype(np.uint8)).save(O+'skin_tint.png')
+    import cv2
+    h=cv2.resize(cv2.imread(G+'hand_h.png',-1).astype(np.float32)/65535,(w,w),interpolation=cv2.INTER_AREA);gy,gx=np.gradient(h);k=5.;N_=np.dstack([-gx*k,-gy*k,np.ones_like(h)]);N_/=np.linalg.norm(N_,axis=2,keepdims=True)
+    F_=np.zeros((n,n,3));F_[...,2]=1;F_[ya:ya+w,x0:x0+w]=N_;Image.fromarray(((F_*.5+.5)*255).astype(np.uint8)).save(O+'skin_tint_n.png')
+skin_maps()
 mats={m.name:spec(m) for m in bpy.data.materials if m.node_tree and m.users}
 for k,d in mats.items():
     if d.get('tex') not in('studs.png','lames.png'):d.pop('inlay',None)
@@ -37,7 +62,7 @@ def uvfix(me,world=None):
     box=np.where((ax==0)[:,None],P[:,[1,2]],np.where((ax==1)[:,None],P[:,[0,2]],P[:,[0,1]]))
     for i,m in enumerate(ms):
         d=mats.get(m.name,{}) if m else {};q=mi==i;ts=d.get('ts',1.)
-        out[q]=src['UVMap'][q] if d.get('alpha') else ((src['cyl'] if 'cyl' in src else src['UVMap'] if m.name=='rattan' else box)[q]/ts)
+        out[q]=src['UVMap'][q] if d.get('alpha') or m and m.name.startswith('skin') else ((src['cyl'] if 'cyl' in src else src['UVMap'] if m.name=='rattan' else box)[q]/ts)
     while me.uv_layers:me.uv_layers.remove(me.uv_layers[0])
     u=me.uv_layers.new(name='UV0');u.uv.foreach_set('vector',out.astype(np.float32).ravel())
     for a in [a.name for a in me.attributes if a.name=='rest']:me.attributes.remove(me.attributes[a])
@@ -62,7 +87,7 @@ def track(Ms,cam=False):
         if cam:f=F@M[:3,1];u=F@M[:3,2];R=np.stack([f,np.cross(u,f),u],1)
         L.append((F@M[:3,3]*100).round(3).tolist());A.append(rotator(R))
     return {'loc':L,'rot_rpy':np.degrees(np.unwrap(np.array(A),axis=0)).round(4).tolist()}
-info=json.load(open(G+'info_v4c.json'));out={'fps':24,'frames':372,'materials':mats,'camera':track(info['cam'],True),'focal_length':20,'sensor_width':36,'weapons':{},'characters':[],'visible_from':{},'lights':[],'sparks':info['sparks'],'blood':info['blood']}
+info=json.load(open(G+'info_v5l.json'));out={'fps':24,'frames':372,'materials':mats,'camera':track(info['cam'],True),'focal_length':20,'sensor_width':36,'weapons':{},'characters':[],'visible_from':{},'lights':[],'sparks':info['sparks'],'blood':info['blood']}
 W={o.name:[] for o in weap}
 for f in range(1,373):
     S.frame_set(f)
@@ -113,7 +138,8 @@ def nmap(src,dst,ch,k):
 for d in mats.values():
     t=d.get('tex')
     if t and not d.get('alpha'):
-        d['normal']=t.rsplit('.',1)[0]+'_n.png';gl=sorted(__import__('glob').glob('/home/user/work/ph/**/'+t.split('_diff_')[0]+'_nor_gl_*.jpg',recursive=True)) if '_diff_' in t else []
+        d['normal']=t.rsplit('.',1)[0]+'_n.png';gl=sorted(__import__('glob').glob('/home/user/work/ph/**/'+t.replace('_grey','').split('_diff_')[0]+'_nor_gl_*.jpg',recursive=True)) if '_diff_' in t else []
+        if t=='skin_tint.png':continue
         if gl:im=np.asarray(Image.open(gl[0]).convert('RGB')).copy();im[...,1]=255-im[...,1];Image.fromarray(im).save(O+d['normal'])
         else:nmap(O+t,O+d['normal'],d.get('mask'),6. if d.get('mask') else 3.)
 nmap(O+'noise.png',O+'noise_n.png',True,5.)

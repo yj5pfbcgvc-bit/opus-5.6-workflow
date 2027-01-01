@@ -137,4 +137,6 @@ if __name__=='__main__':
         C,Z=load(f'{src}/{f:04d}.exr')
         if len(sys.argv)>4:
             sz=(1280,720);C=np.maximum(cv2.resize(C,sz,interpolation=cv2.INTER_CUBIC),0);C=np.maximum(C+.15*(C-cv2.GaussianBlur(C,(0,0),1.3)),0);Z=cv2.resize(Z,sz,interpolation=cv2.INTER_LINEAR)
+        q_=C.shape[1]/1280;nr=.22+.78*cv2.GaussianBlur(np.clip((1.3-Z*60)/.5,0,1).astype(np.float32),(0,0),3*q_)   # bring back detail the denoiser softens, strongest on the hands, arm guard and hilt
+        Y=np.maximum(C@np.array([.2126,.7152,.0722],np.float32),1e-5);lo=Y/(1+Y);l2=np.clip(lo+nr*(.75*(lo-cv2.GaussianBlur(lo,(0,0),1.3*q_))+.40*(lo-cv2.GaussianBlur(lo,(0,0),5*q_))*(nr>.3)),.35*lo,np.minimum(1.5*lo,np.maximum(lo,.6)));C=C*(l2/(1-l2)/Y)[...,None]
         cv2.imwrite(f'{dst}/{f:04d}.png',comp(C,Z,f)[...,::-1])

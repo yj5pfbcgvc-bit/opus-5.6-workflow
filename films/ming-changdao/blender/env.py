@@ -68,6 +68,20 @@ def roof(name,cx,cy,w,d,z,h,mat,axis='y',hip=0.):
         for i in range(nv-1):
             for j in range(nu):F.append((k+i*n+j,k+i*n+j+1,k+(i+1)*n+j+1,k+(i+1)*n+j))
     o=mesh(name,V,F,mat);bV=[];bF=[]
+    # eaves: round end tiles on the crests, pointed drip tiles in the valleys
+    eV=[];eF=[]
+    for side in(1,-1):
+        for c_ in range(int(w/per)+1):
+            for ph,dr in((.5,0),(0.,1)):
+                uu=-w/2+(c_+ph)*per
+                if abs(uu)>w/2:continue
+                e=abs(uu)/(w/2);zz=z+.22*e**6-.0048+(.012 if not dr else -.03);ou=side*(d/2+.006)
+                pr=[(.056*np.cos(k),.056*np.sin(k)) for k in np.linspace(0,2*np.pi,10,endpoint=False)] if not dr else [(-.062,.02),(-.062,-.012),(-.036,-.036),(0,-.062),(.036,-.036),(.062,-.012),(.062,.02)]
+                k=len(eV);m_=len(pr)
+                for th in(-.012,.012):
+                    for a_,b_ in pr:q=(ou+side*th,uu+a_);eV.append((cx+q[0],cy+q[1],zz+b_) if axis=='y' else (cx+q[1],cy+q[0],zz+b_))
+                f0=tuple(range(k,k+m_));f1=tuple(range(k+m_,k+2*m_));eF+=[f0,f1[::-1]]+[(k+j,k+m_+j,k+m_+(j+1)%m_,k+(j+1)%m_) for j in range(m_)]
+    mesh(name+'_eave',eV,eF,M('eavetile',(.050,.052,.055),(.020,.022,.023),rough=(.55,.85),uv='obj',ns=9,bump=.5,grime=0,dist=.01),False)
     if axis=='y':box(bV,bF,(cx,cy,z+h+.06),(.22,w*(1-hip)+.1,.26))
     else:box(bV,bF,(cx,cy,z+h+.06),(w*(1-hip)+.1,.22,.26))
     mesh(name+'_ridge',bV,bF,mat,False);return o
@@ -75,21 +89,43 @@ def house(i,x,y,w=6.,d=4.4,h=2.7,burnt=False):
     wall=M('plaster',(.72,.72,.74),(.36,.36,.37),rough=(.9,1.),uv='obj',ns=1.7,bump=.9,grime=.95,dist=.03,scan='rough_plaster_broken',ts=2.3)
     wood=M('timber',(.62,.50,.42),(.28,.22,.18),scan='medieval_wood',ts=1.15,uv='obj',rough=(.8,1.),bump=.9,grime=.6,dist=.015,wet=.1)
     tile=M('tile',(.085,.088,.092),(.03,.033,.034),rough=(.35,.75),uv='rest',ns=3.5,bump=.7,grime=0,dist=.01,wet=.35)
+    brick=M('brick',(.86,.90,.96),(.46,.49,.54),rough=(.8,1.),uv='obj',ns=1.3,bump=1.,grime=.75,dist=.03,wet=.06,scan='castle_brick_07',ts=2.5,sat=.10,val=.80)   # grey Ming brick out of a red scan
     s=1 if x<0 else -1;fx=x+s*d/2  # face towards the street
-    V=[];F=[];box(V,F,(x,y,h/2),(d,w,h));box(V,F,(x,y,h+.16),(d-.04,w-.04,.36));mesh(f'h{i}_w',V,F,wall,False)
+    full=i%3==1;hb=h if full else .96   # some houses are brick to the eaves, the rest have a plastered upper wall
+    V=[];F=[];box(V,F,(x,y,h/2),(d,w,h));box(V,F,(x,y,h+.16),(d-.04,w-.04,.36));mesh(f'h{i}_w',V,F,brick if full else wall,False)
+    st=w/4;door=int(rng.integers(0,4));yd=y-w/2+st*(door+.5)
+    V=[];F=[]   # brick base with a dressed stone cap, open at the door
+    for a,b in((y-w/2-.06,yd-st*.44),(yd+st*.44,y+w/2+.06)):
+        if b-a>.05:box(V,F,(fx+s*.02,(a+b)/2,.48),(.20,b-a,.96))
+    for q in(-1,1):box(V,F,(x,y+q*(w/2+.02),.48),(d+.1,.14,.96))
+    mesh(f'h{i}_b',V,F,brick,False)
+    V=[];F=[]
+    for a,b in((y-w/2-.08,yd-st*.44),(yd+st*.44,y+w/2+.08)):
+        if b-a>.05:box(V,F,(fx+s*.03,(a+b)/2,.995),(.27,b-a,.075))
+    box(V,F,(fx+s*.16,yd,.07),(.42,st*.92,.15))   # door step
+    mesh(f'h{i}_s',V,F,M('stone',(.17,.165,.155),(.075,.072,.068),rough=(.6,.9),uv='obj',ns=.9,bump=.9,grime=.4,dist=.05,wet=.2),False)
     V=[];F=[]
     for yy in np.linspace(-w/2,w/2,5):box(V,F,(fx+s*.05,y+yy,h/2),(.2,.2,h))
-    for z in(.35,h-.12,h*.62):box(V,F,(fx+s*.06,y,z),(.13,w,.16))
-    st=w/4;door=int(rng.integers(0,4))
+    box(V,F,(fx+s*.06,y,h-.12),(.13,w,.18));iv=[];iF=[];dv=[];dF=[]
     for k in range(4):
         yc=y-w/2+st*(k+.5)
         if k==door:
-            for q in(-.5,.5):box(V,F,(fx+s*.03,yc+q*st*.42,1.05),(.06,st*.40,1.9))
+            for q in(-.5,.5):   # two leaves of upright planks, nailed battens, iron ring
+                for a in(-.33,0,.33):box(V,F,(fx+s*(.085+.008*((a>0)-(a<0))),yc+q*st*.41+a*st*.385,1.13),(.05,st*.125,1.98))
+                for zz in(.45,1.75):box(V,F,(fx+s*.125,yc+q*st*.41,zz),(.04,st*.38,.10))
+                for zz in(.45,1.75):
+                    for a in(-.35,-.02,.31):box(iv,iF,(fx+s*.15,yc+q*st*.41+a*st*.38,zz),(.02,.035,.035))
+                rg=[(fx+s*.155,yc+q*.11+.045*np.cos(k),1.12+.055*np.sin(k)) for k in np.linspace(0,2*np.pi,11)]
+                for a,b in zip(rg[:-1],rg[1:]):box(iv,iF,(np.array(a)+b)/2,(.014,.026,.026))
+            box(V,F,(fx+s*.10,yc,2.17),(.15,st*.9,.12))
         else:
-            for a in np.linspace(-.42,.42,7):box(V,F,(fx+s*.05,yc+a*st,h*.40+.02),(.035,.035,h*.46))
-            for a in np.linspace(.25,.6,5):box(V,F,(fx+s*.05,yc,h*a),(.03,st*.86,.035))
+            # upright-bar window: only vertical bars in a heavy frame, dark room behind
+            z0,z1=1.14,h-.34;box(dv,dF,(fx+s*.008,yc,(z0+z1)/2),(.02,st*.70,z1-z0))
+            for zz in(z0,z1):box(V,F,(fx+s*.07,yc,zz),(.13,st*.78,.09))
+            for q in(-.37,.37):box(V,F,(fx+s*.07,yc+q*st,(z0+z1)/2),(.13,.08,z1-z0+.09))
+            for a in np.linspace(-.315,.315,10):box(V,F,(fx+s*.07,yc+a*st,(z0+z1)/2),(.045,.045,z1-z0))
     for yy in np.linspace(-w/2,w/2,9):box(V,F,(fx+s*.36,y+yy,h-.08),(.8,.1,.12))
-    mesh(f'h{i}_t',V,F,wood,False)
+    mesh(f'h{i}_t',V,F,wood,False);mesh(f'h{i}_i',iv,iF,M('doorIron',(.10,.085,.07),(.05,.03,.02),rough=(.5,.8),metal=1.,bump=.3,uv='obj',ns=20,grime=.2),False);mesh(f'h{i}_d',dv,dF,M('darkroom',(.012,.011,.010),(.006,.005,.005),rough=(.9,1.),bump=0,uv='obj',grime=0),False)
     roof(f'h{i}_r',x,y,w+1.,d+2.2,h+.0,1.75,tile)
 def logs(name,segs,mat):
     V=[];F=[]

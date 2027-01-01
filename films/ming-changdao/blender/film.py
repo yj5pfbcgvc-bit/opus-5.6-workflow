@@ -192,14 +192,14 @@ def build(static_only=False):
             root=T(pt(f));vel=(pt(f+1)-pt(f-1))/2;fp=ft(root,vel);feet={q:T(p)@R4(y@eul(pi,0,0))@T(-np.r_[b.h['foot_'+q][:2],0]) for q,(p,y,pi) in fp.items()};W=root@WK(0)@R4(rot((1,0,0),.06*np.sin(f*.4+x)));L.append(W)
             D=b.solve(root,(np.array([0,0,-.08+.03*np.sin(f*.75+x)]),eul(10,0,0)),eul(14,0,3*np.sin(f*.37+x)),eul(-20,0,0),{},{'r':b.hand('r',W,0,.6),'l':b.hand('l',W,-.5 if w=='Spear' else -.16,.6)},{'l':np.array([.7,.3,-1]),'r':np.array([-.7,.3,-1])},feet,{'l':np.array([.2,-1,0]),'r':np.array([-.2,-1,0])});b.key(D)
         b.bake(1);bake_obj(wo,L)
-    def stain(o,name,build_mask,keys,col=(.045,.0025,.0018),rgh=.24):
+    def stain(o,name,build_mask,keys,col=(.045,.0025,.0018),rgh=.24,extra=()):
         for sl in o.material_slots:
             m0=sl.material;k=m0.name+name;m=bpy.data.materials.get(k)
             if not m:
                 m=m0.copy();m.name=k;n=m.node_tree.nodes;L=m.node_tree.links.new;b=n['Principled BSDF'];v=n.new('ShaderNodeValue');v.name='amount'
                 for f,x in keys:v.outputs[0].default_value=x;v.outputs[0].keyframe_insert('default_value',frame=f)
                 mk=build_mask(n,L,v.outputs[0])
-                for sock,val in(('Base Color',(*col,1)),('Roughness',rgh),('Metallic',0.)):
+                for sock,val in(('Base Color',(*col,1)),('Roughness',rgh),('Metallic',0.),*extra):
                     i=b.inputs[sock];x=n.new('ShaderNodeMix');c=sock=='Base Color'
                     if c:x.data_type='RGBA'
                     L(mk,x.inputs[0]);A_,B_=(x.inputs[6],x.inputs[7]) if c else (x.inputs[2],x.inputs[3])
@@ -225,13 +225,48 @@ def build(static_only=False):
             e_=nm(n,L,'ADD',nm(n,L,'SUBTRACT',nm(n,L,'MULTIPLY',amt,wid),ds.outputs['Value']),nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',N_.outputs['Fac'],.5),nm(n,L,'MULTIPLY',amt,wid*1.5)))
             return nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',e_,38.,True),.95)
         return mk
-    for k,p_,q_,w_,t_ in(('A',(.19,-.20,1.42),(-.10,-.24,1.16),.10,85),('B',(.17,-.21,1.38),(-.15,-.23,1.32),.11,184),('C',(.10,-.21,1.38),(.07,-.24,1.27),.075,264)):
+    def drips(runs):   # (x, half width, length): runs starting at the cut, each growing downwards
+        def mk(n,L,amt):
+            A_=n.new('ShaderNodeAttribute');A_.attribute_name='rest';sp=n.new('ShaderNodeSeparateXYZ');L(A_.outputs['Vector'],sp.inputs[0]);x_,y_,z_=sp.outputs;best=None
+            def noise(sc,v=(1,1,1)):
+                mp=n.new('ShaderNodeMapping');mp.inputs['Scale'].default_value=v;L(A_.outputs['Vector'],mp.inputs[0]);N_=n.new('ShaderNodeTexNoise');N_.inputs['Scale'].default_value=sc;N_.inputs['Detail'].default_value=5;L(mp.outputs[0],N_.inputs['Vector']);return nm(n,L,'SUBTRACT',N_.outputs['Fac'],.5)
+            wob=nm(n,L,'MULTIPLY',noise(9),.10);rag=nm(n,L,'MULTIPLY',noise(70,(1,1,.5)),.035);on=nm(n,L,'GREATER_THAN',amt,.001)
+            for cx,hw,ln in runs:
+                z1=nm(n,L,'SUBTRACT',1.20,nm(n,L,'MULTIPLY',amt,ln));dx=nm(n,L,'ABSOLUTE',nm(n,L,'ADD',nm(n,L,'SUBTRACT',x_,cx),wob))
+                e_=nm(n,L,'ADD',nm(n,L,'SUBTRACT',hw,dx),rag);tail=nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',z_,z1),25.,True);top=nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',1.225,z_),40.,True)
+                q=nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',e_,170.,True),tail),top);best=q if best is None else nm(n,L,'MAXIMUM',best,q)
+            return nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',best,nm(n,L,'LESS_THAN',y_,-.05)),nm(n,L,'MULTIPLY',on,.93))
+        return mk
+    def gash(p,q_,wid,rag,sc=55):
+        def mk(n,L,amt):
+            A_=n.new('ShaderNodeAttribute');A_.attribute_name='rest';p_=Vector(p);d_=(Vector(q_)-p_);ln=d_.length;d_=d_/ln
+            N_=n.new('ShaderNodeTexNoise');N_.inputs['Scale'].default_value=sc;N_.inputs['Detail'].default_value=6;N_.inputs['Roughness'].default_value=.7;L(A_.outputs['Vector'],N_.inputs['Vector'])
+            sb=n.new('ShaderNodeVectorMath');sb.operation='SUBTRACT';L(A_.outputs['Vector'],sb.inputs[0]);sb.inputs[1].default_value=p_
+            dt=n.new('ShaderNodeVectorMath');dt.operation='DOT_PRODUCT';L(sb.outputs[0],dt.inputs[0]);dt.inputs[1].default_value=d_;up=Vector((0,0,1));up=(up-d_*up.dot(d_)).normalized()
+            vt=n.new('ShaderNodeVectorMath');vt.operation='DOT_PRODUCT';L(sb.outputs[0],vt.inputs[0]);vt.inputs[1].default_value=up
+            sy=n.new('ShaderNodeSeparateXYZ');L(A_.outputs['Vector'],sy.inputs[0]);front=nm(n,L,'LESS_THAN',sy.outputs[1],-.08)
+            u=nm(n,L,'DIVIDE',dt.outputs['Value'],ln);tp=nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',u,nm(n,L,'SUBTRACT',1.,u)),4.,True);half=nm(n,L,'MULTIPLY',nm(n,L,'POWER',tp,.5),wid)
+            off=nm(n,L,'ABSOLUTE',nm(n,L,'ADD',vt.outputs['Value'],nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',N_.outputs['Fac'],.5),rag*.12)))
+            return nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',half,off),600.,True),amt),front)
+        return mk
+    for k,p_,q_,w_,t_ in(('A',(.19,-.20,1.42),(-.10,-.24,1.16),.10,85),('B',(.19,-.22,1.17),(-.17,-.23,1.24),.16,184),('C',(.10,-.21,1.38),(.07,-.24,1.27),.075,264)):
         for o in sold[k][1]:
-            if any(x in o.name for x in('coat','skirt','belt')):stain(o,'_w'+k,wound(p_,q_,w_),((1,0.),(t_,0.),(t_+5,.35),(t_+50,1.)))
-    def smear(n,L,amt):
-        tc=n.new('ShaderNodeTexCoord');sp=n.new('ShaderNodeSeparateXYZ');L(tc.outputs['Object'],sp.inputs[0]);N_=n.new('ShaderNodeTexNoise');mp=n.new('ShaderNodeMapping');mp.inputs['Scale'].default_value=(60,60,9);L(tc.outputs['Object'],mp.inputs[0]);L(mp.outputs[0],N_.inputs['Vector']);N_.inputs['Detail'].default_value=5
-        z_=nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',sp.outputs[2],.42),2.2,True);e_=nm(n,L,'SUBTRACT',nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',amt,z_),1.15),N_.outputs['Fac']);return nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',e_,7.,True),.9)
-    stain(psw,'_blood',smear,((1,0.),(84,0.),(87,.62),(182,.50),(186,.72),(262,.60),(268,.85),(372,.70)))
+            if any(x in o.name for x in('coat','skirt','belt')):stain(o,'_w'+k,wound(p_,q_,w_),((1,0.),(t_,0.),(t_+3,.5),(t_+14,.8),(t_+50,1.)),(.020,.0011,.0009) if k=='B' else (.045,.0025,.0018))
+            if k=='B' and any(x in o.name for x in('coat','skirt','belt')):   # runs down over the belt and the lap, where the bent body still shows it
+                stain(o,'_d'+k,drips(((.125,.030,.62),(.045,.038,.84),(-.065,.028,.55))),((1,0.),(t_+1,0.),(t_+4,.35),(t_+10,.80),(t_+20,1.)),(.028,.0005,.0004),.22,(('Specular IOR Level',.28),('Coat Weight',0.)))
+            if k!='C' and 'coat' in o.name:   # the cut itself: pale torn padding round a dark slit
+                stain(o,'_r'+k,gash(p_,q_,.022,.70,120),((1,0.),(t_,0.),(t_+1,1.)),(.36,.15,.11),.8);stain(o,'_s'+k,gash(p_,q_,.010,.34,38),((1,0.),(t_,0.),(t_+1,1.)),(.006,.001,.001),.5)
+    def smear(n,L,amt):   # thin runs along the blade and a few drops; the cutting edge stays clean so its glint is unbroken
+        tc=n.new('ShaderNodeTexCoord');sp=n.new('ShaderNodeSeparateXYZ');L(tc.outputs['Object'],sp.inputs[0]);x_,y_,z0_=sp.outputs
+        t_=nm(n,L,'DIVIDE',nm(n,L,'SUBTRACT',z0_,.075),BL,True);back=nm(n,L,'MULTIPLY',nm(n,L,'POWER',t_,1.8),BC);v_=nm(n,L,'DIVIDE',nm(n,L,'ADD',y_,back),.034)   # -.5 spine, +.5 edge
+        cb=n.new('ShaderNodeCombineXYZ');L(nm(n,L,'MULTIPLY',nm(n,L,'SIGN',x_),7.3),cb.inputs[0]);L(nm(n,L,'MULTIPLY',v_,5.5),cb.inputs[1]);L(nm(n,L,'MULTIPLY',z0_,6.5),cb.inputs[2])
+        N_=n.new('ShaderNodeTexNoise');N_.inputs['Scale'].default_value=1;N_.inputs['Detail'].default_value=6;N_.inputs['Roughness'].default_value=.62;L(cb.outputs[0],N_.inputs['Vector'])
+        far=nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',z0_,.22),1.7,True);thr=nm(n,L,'SUBTRACT',.675,nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',amt,far),.19));run=nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',N_.outputs['Fac'],thr),16.,True)
+        vo=n.new('ShaderNodeTexVoronoi');vo.inputs['Scale'].default_value=75;L(tc.outputs['Object'],vo.inputs['Vector']);sc_=n.new('ShaderNodeSeparateColor');L(vo.outputs['Color'],sc_.inputs[0])
+        drop=nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',nm(n,L,'MULTIPLY',sc_.outputs[1],.34),vo.outputs['Distance']),14.,True),nm(n,L,'GREATER_THAN',nm(n,L,'MULTIPLY',amt,far),nm(n,L,'ADD',sc_.outputs[0],.42)))
+        keep=nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',.36,v_),9.,True);return nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',nm(n,L,'MAXIMUM',run,drop),keep),.85)
+    BL,BC=1.,.055   # length and curve of a.sabre('PlayerSabre')
+    stain(psw,'_blood',smear,((1,0.),(84,0.),(86,.80),(182,.72),(185,1.),(262,.90),(266,1.05),(372,.95)),(.20,.0065,.0040),.24,(('Specular IOR Level',.32),))
     # fires must not turn the enemy blades into torches
     for ln in('fireL','fireR','fireFar','fireNearR'):
         lo=bpy.data.objects[ln];cl=bpy.data.collections.new('no_'+ln)
@@ -268,11 +303,11 @@ def build(static_only=False):
         window(kids(n)+[bpy.data.objects[n+'_w']],238,999)
     c=bpy.data.objects.new('FPCamera',bpy.data.cameras.new('FPCamera'));S.collection.objects.link(c);S.camera=c;c.data.lens=20;c.data.sensor_width=36;c.data.clip_start=.03;c.data.clip_end=200
     q=R4(np.array([[1,0,0],[0,0,-1],[0,1,0]],float));bake_obj(c,[m@q for m in cs])
-    c.data.dof.use_dof=True;c.data.dof.aperture_fstop=5.0;fd=ch.Track((1,4.),(50,2.4),(110,2.),(128,1.6),(165,1.5),(200,2.),(230,3.),(262,1.4),(300,2.),(345,4.))
+    c.data.dof.use_dof=True;c.data.dof.aperture_fstop=11.0;fd=ch.Track((1,4.),(50,2.4),(110,2.),(128,1.6),(165,1.5),(200,2.),(230,3.),(262,1.4),(300,2.),(345,4.))
     act=c.data;act.animation_data_create();ac=bpy.data.actions.new('foc');act.animation_data.action=ac;sl=ac.slots.new(id_type='CAMERA',name='c');act.animation_data.action_slot=sl;fc=ac.layers.new('L').strips.new(type='KEYFRAME').channelbag(sl,ensure=True).fcurves;put(fc,'dof.focus_distance',0,[float(fd(f)[0]) for f in Fr])
     info['cam']=[m.tolist() for m in cs];info['lens']=20/36;json.dump(info,open('/home/user/work/gen/info.json','w'))
 def settings(w=1280,h=720,spp=24,mb=True):
-    S=bpy.context.scene;S.render.engine='CYCLES';c=S.cycles;c.device='CPU';c.samples=spp;c.use_adaptive_sampling=True;c.adaptive_threshold=.05;c.use_denoising=True;c.denoiser='OPENIMAGEDENOISE';c.denoising_prefilter='FAST'
+    S=bpy.context.scene;S.render.engine='CYCLES';c=S.cycles;c.device='CPU';c.samples=spp;c.use_adaptive_sampling=True;c.adaptive_threshold=.05;c.use_denoising=True;c.denoiser='OPENIMAGEDENOISE';c.denoising_prefilter='ACCURATE'
     c.max_bounces=3;c.diffuse_bounces=1;c.glossy_bounces=2;c.transmission_bounces=2;c.transparent_max_bounces=24;c.caustics_reflective=False;c.caustics_refractive=False;c.sample_clamp_indirect=4
     S.render.resolution_x=w;S.render.resolution_y=h;S.render.use_motion_blur=mb;S.render.motion_blur_shutter=.5;S.render.use_persistent_data=True
     v=S.view_layers[0];v.use_pass_mist=True;S.world.mist_settings.start=0;S.world.mist_settings.depth=60;S.world.mist_settings.falloff='LINEAR'
