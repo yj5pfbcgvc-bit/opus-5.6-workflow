@@ -255,6 +255,8 @@ def build(static_only=False):
             if k=='B' and any(x in o.name for x in('coat','skirt','belt')):   # runs down over the belt and the lap, where the bent body still shows it
                 stain(o,'_d'+k,drips(((.125,.030,.62),(.045,.038,.84),(-.065,.028,.55))),((1,0.),(t_+1,0.),(t_+4,.35),(t_+10,.80),(t_+20,1.)),(.028,.0005,.0004),.22,(('Specular IOR Level',.28),('Coat Weight',0.)))
             if k!='C' and 'coat' in o.name:   # the cut itself: pale torn padding round a dark slit
+                if k=='A':   # a short cut by the collar, where the blade lands: a dark slit in soaked cloth
+                    a_,b_=(.17,-.20,1.43),(.03,-.24,1.33);ks=((1,0.),(t_,0.),(t_+2,1.));stain(o,'_rA',gash(a_,b_,.011,.75,120),ks,(.070,.006,.0045),.5);stain(o,'_sA',gash(a_,b_,.0055,.34,38),ks,(.006,.001,.001),.5);continue
                 stain(o,'_r'+k,gash(p_,q_,.022,.70,120),((1,0.),(t_,0.),(t_+1,1.)),(.36,.15,.11),.8);stain(o,'_s'+k,gash(p_,q_,.010,.34,38),((1,0.),(t_,0.),(t_+1,1.)),(.006,.001,.001),.5)
     def smear(n,L,amt):   # thin runs along the blade and a few drops; the cutting edge stays clean so its glint is unbroken
         tc=n.new('ShaderNodeTexCoord');sp=n.new('ShaderNodeSeparateXYZ');L(tc.outputs['Object'],sp.inputs[0]);x_,y_,z0_=sp.outputs

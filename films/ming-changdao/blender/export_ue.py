@@ -2,7 +2,7 @@ import sys;sys.path.insert(0,'/home/user/work/src')
 import bpy,numpy as np,json,os,shutil,ast
 from PIL import Image
 O='/home/user/work/ue/SourceAssets/';G='/home/user/work/gen/'
-bpy.ops.wm.open_mainfile(filepath='/home/user/work/film_v5l.blend');S=bpy.context.scene;S.frame_set(1)
+bpy.ops.wm.open_mainfile(filepath='/home/user/work/film_v5m.blend');S=bpy.context.scene;S.frame_set(1)
 import addon_utils;addon_utils.enable('io_scene_fbx')
 # ---- materials as plain data
 def spec(m):
@@ -87,7 +87,7 @@ def track(Ms,cam=False):
         if cam:f=F@M[:3,1];u=F@M[:3,2];R=np.stack([f,np.cross(u,f),u],1)
         L.append((F@M[:3,3]*100).round(3).tolist());A.append(rotator(R))
     return {'loc':L,'rot_rpy':np.degrees(np.unwrap(np.array(A),axis=0)).round(4).tolist()}
-info=json.load(open(G+'info_v5l.json'));out={'fps':24,'frames':372,'materials':mats,'camera':track(info['cam'],True),'focal_length':20,'sensor_width':36,'weapons':{},'characters':[],'visible_from':{},'lights':[],'sparks':info['sparks'],'blood':info['blood']}
+info=json.load(open(G+'info_v5m.json'));out={'fps':24,'frames':372,'materials':mats,'camera':track(info['cam'],True),'focal_length':20,'sensor_width':36,'weapons':{},'characters':[],'visible_from':{},'lights':[],'sparks':info['sparks'],'blood':info['blood']}
 W={o.name:[] for o in weap}
 for f in range(1,373):
     S.frame_set(f)
