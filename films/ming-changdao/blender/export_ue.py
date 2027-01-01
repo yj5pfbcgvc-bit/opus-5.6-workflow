@@ -1,0 +1,107 @@
+import sys;sys.path.insert(0,'/home/user/work/src')
+import bpy,numpy as np,json,os,shutil
+O='/home/user/work/ue/SourceAssets/';G='/home/user/work/gen/'
+bpy.ops.wm.open_mainfile(filepath='/home/user/work/film_v1.blend');S=bpy.context.scene;S.frame_set(1)
+import addon_utils;addon_utils.enable('io_scene_fbx')
+# ---- materials as plain data
+def spec(m):
+    n=m.node_tree.nodes;p=n.get('Principled BSDF');d={'rough':[p.inputs['Roughness'].default_value]*2,'metal':p.inputs['Metallic'].default_value,'base':list(p.inputs['Base Color'].default_value)[:3],'base2':list(p.inputs['Base Color'].default_value)[:3],'coat':p.inputs['Coat Weight'].default_value}
+    for x in n:
+        if x.type=='VALTORGB':d['base2'],d['base']=[list(e.color)[:3] for e in x.color_ramp.elements][:2]
+        if x.type=='MAP_RANGE' and not x.inputs[3].is_linked and any(l.to_socket.name in('Roughness','A') for l in x.outputs[0].links):d['rough']=[x.inputs[3].default_value,x.inputs[4].default_value]
+        if x.type=='TEX_IMAGE':
+            f=os.path.basename(bpy.path.abspath(x.image.filepath));f2=f.replace(' ','_');src=bpy.path.abspath(x.image.filepath)
+            if f=='diffuse.tga':f2='bamboo_diffuse.tga'
+            if not os.path.exists(O+f2):shutil.copy(src,O+f2)
+            d['tex']=f2;d['alpha']=bool(x.outputs[1].links);d['mask']=src.startswith(G)
+        if x.type=='MAPPING':d['ts']=1/x.inputs['Scale'].default_value[0]
+        if x.type=='MIX' and x.data_type=='RGBA' and not x.inputs[7].is_linked and d.get('mask'):d.setdefault('inlay',list(x.inputs[7].default_value)[:3])
+    return d
+mats={m.name:spec(m) for m in bpy.data.materials if m.node_tree and m.users}
+for k,d in mats.items():
+    if d.get('tex') not in('studs.png','lames.png'):d.pop('inlay',None)
+def flat(o,dg):
+    """modifiers applied (not the armature), one tile-scaled uv channel"""
+    for m in o.modifiers:
+        if m.type=='ARMATURE':m.show_viewport=False
+        if m.type=='SUBSURF':m.levels=1
+def mesh_from(o):
+    dg=bpy.context.evaluated_depsgraph_get();e=o.evaluated_get(dg);return bpy.data.meshes.new_from_object(e,preserve_all_data_layers=True,depsgraph=dg)
+def uvfix(me,world=None):
+    n=len(me.loops);ms=[s for s in me.materials];out=np.zeros((n,2));src={}
+    for k in('cyl','UVMap'):
+        if k in me.uv_layers:a=np.empty(n*2,np.float32);me.uv_layers[k].uv.foreach_get('vector',a);src[k]=a.reshape(-1,2)
+    co=np.empty(len(me.vertices)*3);me.vertices.foreach_get('co',co);co=co.reshape(-1,3)
+    vi=np.empty(n,int);me.loops.foreach_get('vertex_index',vi);P=co[vi]
+    N=np.empty(len(me.polygons)*3);me.polygons.foreach_get('normal',N);N=np.abs(N.reshape(-1,3));tot=np.empty(len(me.polygons),int);me.polygons.foreach_get('loop_total',tot);ax=np.repeat(N.argmax(1),tot);mi=np.empty(len(me.polygons),int);me.polygons.foreach_get('material_index',mi);mi=np.repeat(mi,tot)
+    box=np.where((ax==0)[:,None],P[:,[1,2]],np.where((ax==1)[:,None],P[:,[0,2]],P[:,[0,1]]))
+    for i,m in enumerate(ms):
+        d=mats.get(m.name,{}) if m else {};q=mi==i;ts=d.get('ts',1.)
+        out[q]=src['UVMap'][q] if d.get('alpha') else ((src['cyl'] if 'cyl' in src else src['UVMap'] if m.name=='rattan' else box)[q]/ts)
+    while me.uv_layers:me.uv_layers.remove(me.uv_layers[0])
+    u=me.uv_layers.new(name='UV0');u.uv.foreach_set('vector',out.astype(np.float32).ravel())
+    for a in [a.name for a in me.attributes if a.name=='rest']:me.attributes.remove(me.attributes[a])
+def export(name,obs,anim=False):
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in obs:o.hide_viewport=False;o.hide_set(False);o.select_set(True)
+    bpy.context.view_layer.objects.active=obs[0]
+    bpy.ops.export_scene.fbx(filepath=O+name+'.fbx',use_selection=True,object_types={'ARMATURE','MESH'},mesh_smooth_type='FACE',add_leaf_bones=False,bake_anim=anim,bake_anim_use_all_bones=True,bake_anim_use_nla_strips=False,bake_anim_use_all_actions=False,bake_anim_simplify_factor=0.,use_armature_deform_only=False)
+    print(name,round(os.path.getsize(O+name+'.fbx')/1e6,1),'MB',flush=True)
+for o in bpy.data.objects:
+    if o.type=='MESH':flat(o,None)
+arms=[o for o in bpy.data.objects if o.type=='ARMATURE'];weap=[o for o in bpy.data.objects if o.type=='MESH' and not o.parent and o.animation_data and o.animation_data.action and not o.name.startswith('ban')]
+env=[o for o in bpy.data.objects if o.type=='MESH' and not o.parent and o not in weap and o.location.y>-50]
+# ---- animation data in Unreal space (cm, left-handed, y flipped)
+F=np.diag([1,-1,1.])
+def rotator(R):  # columns = axes in UE space
+    X,Y,Z=R[:,0],R[:,1],R[:,2];p=np.arctan2(X[2],np.hypot(X[0],X[1]));y=np.arctan2(X[1],X[0]);s=np.array([-np.sin(y),np.cos(y),0]);return [np.arctan2(Z@s,Y@s),p,y]
+def track(Ms,cam=False):
+    L=[];A=[]
+    for M in Ms:
+        M=np.array(M);R=F@M[:3,:3]@F
+        if cam:f=F@M[:3,1];u=F@M[:3,2];R=np.stack([f,np.cross(u,f),u],1)
+        L.append((F@M[:3,3]*100).round(3).tolist());A.append(rotator(R))
+    return {'loc':L,'rot_rpy':np.degrees(np.unwrap(np.array(A),axis=0)).round(4).tolist()}
+info=json.load(open(G+'info_v1.json'));out={'fps':24,'frames':372,'materials':mats,'camera':track(info['cam'],True),'focal_length':20,'sensor_width':36,'weapons':{},'characters':[],'visible_from':{},'lights':[],'sparks':info['sparks'],'blood':info['blood']}
+W={o.name:[] for o in weap}
+for f in range(1,373):
+    S.frame_set(f)
+    for o in weap:W[o.name].append([list(r) for r in o.matrix_world])
+S.frame_set(1)
+focus=bpy.data.cameras['FPCamera'];out['focus_cm']=[]
+for f in range(1,373,4):S.frame_set(f);out['focus_cm'].append([f,round(focus.dof.focus_distance*100,1)])
+S.frame_set(1);from mathutils import Matrix
+done={}
+for o in weap:
+    me=mesh_from(o);uvfix(me);key=o.data.name
+    if key not in done:
+        q=bpy.data.objects.new('SM_'+key,me);S.collection.objects.link(q);q.matrix_world=Matrix.Identity(4);export('SM_'+key,[q]);done[key]='SM_'+key
+    out['weapons'][o.name]={'mesh':done[key],**track(W[o.name])}
+    out['visible_from'][o.name]=206 if o.name in('SabreEnemyC','Shield') else 238 if o.name.startswith('Far') else 1
+for o in bpy.data.objects:
+    if o.type=='LIGHT':out['lights'].append({'name':o.name,'type':o.data.type,'loc':(F@np.array(o.matrix_world)[:3,3]*100).round(1).tolist(),'color':list(o.data.color),'watts':o.data.energy})
+# characters: one skeletal mesh each
+for A in arms:
+    new=[]
+    A.data.pose_position='POSE'
+    for o in [o for o in bpy.data.objects if o.parent==A and o.type=='MESH']:
+        vg=[g.name for g in o.vertex_groups];me=mesh_from(o);uvfix(me);q=bpy.data.objects.new(o.name+'_x',me);S.collection.objects.link(q)
+        if not q.vertex_groups:
+            for g in vg:q.vertex_groups.new(name=g)
+        new.append(q)
+    bpy.ops.object.select_all(action='DESELECT')
+    for q in new:q.select_set(True)
+    bpy.context.view_layer.objects.active=new[0];bpy.ops.object.join();q=bpy.context.object;q.name='SK_'+A.name;q.parent=A;q.modifiers.new('arm','ARMATURE').object=A
+    export('SK_'+A.name,[A,q],True);out['characters'].append(A.name);out['visible_from'][A.name]=206 if A.name=='ShieldC' else 238 if A.name.startswith('Far') else 1
+# environment, merged per material
+by={}
+for o in env:
+    me=mesh_from(o);me.transform(o.matrix_world);uvfix(me);k=(me.materials[0].name if me.materials else 'x') if not o.name.startswith('Dead') else 'fallen';q=bpy.data.objects.new('t',me);S.collection.objects.link(q);by.setdefault(k,[]).append(q)
+out['env']=[]
+for k,L in by.items():
+    bpy.ops.object.select_all(action='DESELECT')
+    for q in L:q.select_set(True)
+    bpy.context.view_layer.objects.active=L[0]
+    if len(L)>1:bpy.ops.object.join()
+    q=bpy.context.object;q.name='ENV_'+k;export('ENV_'+k,[q]);out['env'].append('ENV_'+k)
+json.dump(out,open(O+'scene.json','w'));print('materials',len(mats),{k:v.get('tex') for k,v in mats.items()})

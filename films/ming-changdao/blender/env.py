@@ -1,0 +1,183 @@
+import bpy,numpy as np
+from mathutils import Matrix
+from assets import *
+from tex import fbm
+rng=np.random.default_rng(3)
+def box(V,F,c,s,R=None):
+    k=len(V);c=np.array(c);
+    for z in(-1,1):
+        for y in(-1,1):
+            for x in(-1,1):
+                p=np.array([x,y,z])*np.array(s)/2
+                V.append(c+(R@p if R is not None else p))
+    F+=[(k,k+2,k+3,k+1),(k+4,k+5,k+7,k+6),(k,k+1,k+5,k+4),(k+2,k+6,k+7,k+3),(k,k+4,k+6,k+2),(k+1,k+3,k+7,k+5)]
+def height(x,y):
+    H=height.h;n=H.shape[0];u=((x/16)%1)*n;v=((y/16)%1)*n
+    h=H[v.astype(int)%n,u.astype(int)%n]
+    return (h-.52)*.34+.035*np.sin(x*3.1+np.sin(y*.5)*.8)*np.exp(-(x/1.8)**2)+.05*np.clip((np.abs(x)-2.6)/2,0,1)
+height.h=fbm(1024,9,3,21)
+def ground():
+    xs=np.concatenate([np.linspace(-30,-6,40,endpoint=False),np.linspace(-6,6,300,endpoint=False),np.linspace(6,30,41)]);ys=np.concatenate([np.linspace(-6,16,520,endpoint=False),np.linspace(16,70,160)])
+    X_,Y=np.meshgrid(xs,ys);Z=height(X_,Y);n=len(xs);V=np.stack([X_,Y,Z],-1).reshape(-1,3);i=np.arange(len(V)).reshape(X_.shape)
+    F=np.stack([i[:-1,:-1],i[:-1,1:],i[1:,1:],i[1:,:-1]],-1).reshape(-1,4)
+    m=M('mud',(.62,.50,.40),(.30,.23,.18),rough=(.22,.75),bump=1.,uv='obj',ns=2.2,pic='/home/user/work/tex/muddy_ground.jpg',ts=1.3,grime=0,dist=.02,wet=.35)
+    mesh('ground',V,F,m,rest=False)
+    w=bpy.data.materials.new('water');w.use_nodes=True;b=w.node_tree.nodes['Principled BSDF'];b.inputs['Base Color'].default_value=(.018,.014,.010,1);b.inputs['Roughness'].default_value=.04;b.inputs['Specular IOR Level'].default_value=.6
+    n=w.node_tree.nodes;N=n.new('ShaderNodeTexNoise');N.noise_dimensions='4D';N.inputs['Scale'].default_value=16;N.inputs['Detail'].default_value=3
+    tc=n.new('ShaderNodeTexCoord');w.node_tree.links.new(tc.outputs['Object'],N.inputs['Vector'])
+    d=N.inputs['W'].driver_add('default_value').driver;d.expression='frame*0.09'
+    bp=n.new('ShaderNodeBump');bp.inputs['Strength'].default_value=.25;bp.inputs['Distance'].default_value=.01;w.node_tree.links.new(N.outputs['Fac'],bp.inputs['Height']);w.node_tree.links.new(bp.outputs[0],b.inputs['Normal'])
+    mesh('puddles',[(-30,-6,-.028),(30,-6,-.028),(30,70,-.028),(-30,70,-.028)],[(0,1,2,3)],w,False,False)
+def roof(name,cx,cy,w,d,z,h,mat,axis='y',hip=0.):
+    """tiled pitched roof with upturned eaves; ridge along `axis`"""
+    per=.24;nu=int(w/per)*8;nv=26;V=[];F=[]
+    for side in(1,-1):
+        k=len(V);u=np.linspace(-w/2,w/2,nu+1);t=np.linspace(0,1,nv)
+        for tt in t:
+            rowstep=(tt*9%1)*.03
+            out=side*(d/2)*tt;zz=z+h*(1-tt)**1.35+rowstep*-.6
+            for uu in u:
+                e=abs(uu)/(w/2);ph=(uu/per)%1;tile=.05*np.sqrt(max(0,1-((ph-.5)/.24)**2)) if abs(ph-.5)<.24 else -.012
+                q=(out,uu*(1-hip*(1-tt)));zz2=zz+tile+.22*e**6*tt**2
+                V.append((cx+q[0],cy+q[1],zz2) if axis=='y' else (cx+q[1],cy+q[0],zz2))
+        n=nu+1
+        for i in range(nv-1):
+            for j in range(nu):F.append((k+i*n+j,k+i*n+j+1,k+(i+1)*n+j+1,k+(i+1)*n+j))
+    o=mesh(name,V,F,mat);bV=[];bF=[]
+    if axis=='y':box(bV,bF,(cx,cy,z+h+.06),(.22,w*(1-hip)+.1,.26))
+    else:box(bV,bF,(cx,cy,z+h+.06),(w*(1-hip)+.1,.22,.26))
+    mesh(name+'_ridge',bV,bF,mat,False);return o
+def house(i,x,y,w=6.,d=4.4,h=2.7,burnt=False):
+    wall=M('plaster',(.30,.27,.23),(.12,.10,.085),rough=(.8,.97),uv='obj',ns=1.7,bump=.8,grime=.95,dist=.03)
+    wood=M('timber',(.13,.085,.055),(.04,.026,.018),tex='wood.png',ts=1.2,uv='obj',rough=(.6,.9),bump=.9,grime=.6,dist=.008,wet=.1)
+    tile=M('tile',(.085,.088,.092),(.03,.033,.034),rough=(.35,.75),uv='rest',ns=3.5,bump=.7,grime=0,dist=.01,wet=.35)
+    s=1 if x<0 else -1;fx=x+s*d/2  # face towards the street
+    V=[];F=[];box(V,F,(x,y,h/2),(d,w,h));box(V,F,(x,y,h+.16),(d-.04,w-.04,.36));mesh(f'h{i}_w',V,F,wall,False)
+    V=[];F=[]
+    for yy in np.linspace(-w/2,w/2,5):box(V,F,(fx+s*.05,y+yy,h/2),(.2,.2,h))
+    for z in(.35,h-.12,h*.62):box(V,F,(fx+s*.06,y,z),(.13,w,.16))
+    st=w/4;door=int(rng.integers(0,4))
+    for k in range(4):
+        yc=y-w/2+st*(k+.5)
+        if k==door:
+            for q in(-.5,.5):box(V,F,(fx+s*.03,yc+q*st*.42,1.05),(.06,st*.40,1.9))
+        else:
+            for a in np.linspace(-.42,.42,7):box(V,F,(fx+s*.05,yc+a*st,h*.40+.02),(.035,.035,h*.46))
+            for a in np.linspace(.25,.6,5):box(V,F,(fx+s*.05,yc,h*a),(.03,st*.86,.035))
+    for yy in np.linspace(-w/2,w/2,9):box(V,F,(fx+s*.36,y+yy,h-.08),(.8,.1,.12))
+    mesh(f'h{i}_t',V,F,wood,False)
+    roof(f'h{i}_r',x,y,w+1.,d+2.2,h+.0,1.75,tile)
+def logs(name,segs,mat):
+    V=[];F=[]
+    for a,b,r in segs:
+        a=np.array(a,float);b=np.array(b,float);z=b-a;z/=np.linalg.norm(z);x=np.cross(z,[.3,.9,.1]);x/=np.linalg.norm(x);y=np.cross(z,x);R=[]
+        for t,k in((0,1),(.3,1.05),(.86,.95),(1,.12)):R.append([a+(b-a)*t+(x*np.cos(q)+y*np.sin(q))*r*k for q in np.linspace(0,2*np.pi,10,endpoint=False)])
+        v,f=loft(R);n=len(V);V+=v;F+=[tuple(i+n for i in q) for q in f]
+    return mesh(name,V,F,mat)
+def card_mat(k):
+    p=X+f'plants/plant_{k:02d}.png';m=bpy.data.materials.new(f'plant{k}');m.use_nodes=True;n=m.node_tree.nodes;I=n.new('ShaderNodeTexImage');I.image=img(p,False);b=n['Principled BSDF'];b.inputs['Roughness'].default_value=.6
+    hs=n.new('ShaderNodeHueSaturation');hs.inputs['Value'].default_value=.55;hs.inputs['Saturation'].default_value=.8;L=m.node_tree.links.new;L(I.outputs[0],hs.inputs['Color']);L(hs.outputs[0],b.inputs['Base Color']);L(I.outputs[1],b.inputs['Alpha'])
+    return m,I.image.size[0]/I.image.size[1]
+def cards(name,k,pts):
+    m,asp=card_mat(k);V=[];F=[]
+    for x,y,h in pts:
+        z=float(height(np.array(x),np.array(y)))-.02;a0=rng.uniform(0,3)
+        for a in(a0,a0+1.1,a0+2.2):
+            d=np.array([np.cos(a),np.sin(a)])*h*asp/2;l=rng.normal(0,.12,2)*h;n=len(V)
+            V+=[(x-d[0],y-d[1],z),(x+d[0],y+d[1],z),(x+d[0]+l[0],y+d[1]+l[1],z+h),(x-d[0]+l[0],y-d[1]+l[1],z+h)];F.append((n,n+1,n+2,n+3))
+    o=mesh(name,V,F,m,False,False);uv=o.data.uv_layers.new(name='UVMap')
+    for p in o.data.polygons:
+        for l,q in zip(p.loop_indices,((0,0),(1,0),(1,1),(0,1))):uv.data[l].uv=q
+    return o
+def banner(name,x,y,H,col,text=None):
+    wood=M('shaft',(.16,.075,.04),(.06,.03,.02))
+    logs(name+'_pole',[((x,y,-.1),(x+.05,y,H),.035)],wood)
+    nx,nz=26,36;w,h=1.05,1.9;V=[];F=[]
+    for j in range(nz+1):
+        for i in range(nx+1):
+            tear=.12*max(0,np.sin(j*1.9)+np.sin(j*.7))*(i==nx);V.append((x+.05+(i/nx)*w-tear,y,H-.15-h*j/nz))
+    for j in range(nz):
+        for i in range(nx):a=j*(nx+1)+i;F.append((a,a+1,a+nx+2,a+nx+1))
+    m=M('ban%02x'%int(col[0]*255),col,rough=(.7,.95),uv='rest',ns=5,bump=.2,grime=.5)
+    o=mesh(name,V,F,m);uv=o.data.uv_layers.new(name='UVMap')
+    g=o.vertex_groups.new(name='free')
+    for i in range(len(V)):g.add([i],((i%(nx+1))/nx)**.8,'REPLACE')
+    for sp,wd,ht,xx in((.05,.34,.11,1),(.035,.6,.13,0)):
+        wv=o.modifiers.new('w','WAVE');wv.use_normal=True;wv.use_x=True;wv.use_y=bool(1-xx);wv.height=ht;wv.width=wd;wv.narrowness=2.2/wd*.6;wv.speed=sp;wv.time_offset=-400;wv.start_position_x=x-1;wv.start_position_y=y;wv.vertex_group='free';wv.lifetime=0
+    return o
+def light(name,p,e,c,r=.5,typ='POINT',rot=None,size=3,flick=0.):
+    d=bpy.data.lights.new(name,typ);o=bpy.data.objects.new(name,d);bpy.context.scene.collection.objects.link(o);o.location=p;d.energy=e;d.color=c
+    if typ=='POINT':d.shadow_soft_size=r
+    if typ=='AREA':d.size=size
+    if rot:o.rotation_euler=rot
+    if flick:
+        dr=d.driver_add('energy').driver;dr.expression=f'{e}*(1+{flick}*(sin(frame*.61+{p[0]})*.5+sin(frame*1.37)*.3+sin(frame*2.9)*.2))'
+    return o
+def build():
+    ground()
+    for i,(x,y,w,d,h) in enumerate([(-6.6,2.5,6.2,4.6,2.7),(-7.0,10.2,7.,4.8,3.0),(-6.8,18.8,7.4,4.8,2.8),(6.9,1.0,6.4,4.6,2.8),(7.2,9.0,6.8,5,2.9),(6.9,24.,8,4.8,3.),(-7.4,28,7,5,3.)]):house(i,x,y,w,d,h)
+    stone=M('stone',(.17,.165,.155),(.075,.072,.068),rough=(.6,.9),uv='obj',ns=.9,bump=.9,grime=.4,dist=.05,wet=.2);tile=bpy.data.materials['tile'];wood=bpy.data.materials['timber']
+    # gate tower in the fog
+    V=[];F=[];gy=46
+    box(V,F,(-14,gy,3.6),(22.6,6,7.2));box(V,F,(14,gy,3.6),(22.6,6,7.2));box(V,F,(0,gy,5.9),(6,6,2.6))
+    for x in np.arange(-25,25.1,1.5):box(V,F,(x,gy-2.8,7.65),(.85,.45,1.0))
+    mesh('gate',V,F,stone,False)
+    V=[];F=[]
+    for x in np.linspace(-6.5,6.5,7):
+        for y in(-1.6,1.6):box(V,F,(x,gy+y,9.3),(.42,.42,3.8))
+    box(V,F,(0,gy,9.2),(12.4,2.6,3.6));mesh('tower',V,F,wood,False)
+    roof('tr1',0,gy,17,7.6,10.8,2.2,tile,'x',.25);roof('tr2',0,gy,13.5,5.6,13.6,2.6,tile,'x',.3)
+    V=[];F=[];box(V,F,(0,gy,12.9),(10,2.4,2.2));mesh('tower2',V,F,wood,False)
+    # chevaux-de-frise
+    for i,(x,y,a) in enumerate([(-2.9,7.4,.35),(3.1,13.5,-.3),(-3.2,16.5,.1)]):
+        S=[];c,s=np.cos(a),np.sin(a);r=lambda u,v,z:(x+c*u-s*v,y+s*u+c*v,z)
+        S.append((r(-1.4,0,.55),r(1.4,0,.55),.075))
+        for k,u in enumerate(np.linspace(-1.2,1.2,9)):
+            q=1 if k%2 else -1;S.append((r(u,-.75*q,-.05),r(u,.72*q,1.22),.035))
+        logs(f'horse{i}',S,wood)
+    # arrows and broken shafts stuck in the mud
+    S=[]
+    for _ in range(46):
+        x=rng.normal(0,2.4);y=rng.uniform(1,24);l=rng.uniform(.45,.75);dx,dy=rng.normal(0,.22,2)
+        if abs(x)<.55 and y<8:x+=1.2
+        S.append(((x,y,-.05),(x+dx,y+dy-.12,l),.0048))
+    logs('arrows',S,M('shaft',(.16,.075,.04),(.06,.03,.02),rough=(.35,.6),bump=.3,ns=25,grime=.3,wet=.2))
+    fe=M('feather',(.45,.43,.40),(.2,.19,.18),rough=(.8,.9),grime=.2);V=[];F=[]
+    for a,b,r in S:
+        a=np.array(a);b=np.array(b);z=(b-a)/np.linalg.norm(b-a)
+        for q in range(3):
+            o=np.array([np.cos(q*2.1),np.sin(q*2.1),0]);n=len(V);V+=[b-z*.17,b-z*.02,b-z*.03+o*.017,b-z*.14+o*.017];F.append((n,n+1,n+2,n+3))
+    mesh('fletch',V,F,fe,False)
+    # rubble, planks
+    V=[];F=[]
+    for _ in range(170):
+        x=rng.choice([-1,1])*rng.uniform(1.6,4.6);y=rng.uniform(0,26);s=rng.uniform(.04,.2);q=np.linalg.qr(rng.normal(size=(3,3)))[0];box(V,F,(x,y,float(height(np.array(x),np.array(y)))+s*.15),(s,s*rng.uniform(.5,1),s*rng.uniform(.3,.8)),q)
+    o=mesh('rubble',V,F,stone,False);bv=o.modifiers.new('b','BEVEL');bv.width=.012;bv.segments=2
+    V=[];F=[]
+    for _ in range(34):
+        x=rng.choice([-1,1])*rng.uniform(1.8,4.4);y=rng.uniform(1,22);a=rng.uniform(0,3.1);q=np.array([[np.cos(a),-np.sin(a),0],[np.sin(a),np.cos(a),0],[0,0,1.]]);t=rng.normal(0,.1);q=q@np.array([[1,0,0],[0,np.cos(t),-np.sin(t)],[0,np.sin(t),np.cos(t)]]);box(V,F,(x,y,.07),(rng.uniform(.08,.2),rng.uniform(.6,2.2),.035),q)
+    mesh('planks',V,F,wood,False)
+    # vegetation
+    P=lambda n,lo,hi,h0,h1:[(rng.choice([-1,1])*rng.uniform(lo,hi),rng.uniform(-1,34),rng.uniform(h0,h1)) for _ in range(n)]
+    cards('grassA',36,P(150,2.2,4.6,.25,.65));cards('grassB',37,P(70,2.3,4.6,.35,.8));cards('bushA',6,P(14,3.4,4.8,.8,1.8));cards('bushB',38,P(16,3.2,4.8,.8,2.1))
+    from bpy_extras.io_utils import axis_conversion
+    pre=set(bpy.data.objects);bpy.ops.wm.obj_import(filepath=X+'bamboo/Bamboo 01.obj');B=[o for o in bpy.data.objects if o not in pre];b=B[0]
+    bpy.context.view_layer.objects.active=b;bpy.ops.object.select_all(action='DESELECT');b.select_set(True);bpy.ops.object.transform_apply(location=True,rotation=True,scale=True)
+    H=b.dimensions.z;print('bamboo',b.dimensions[:])
+    m=bpy.data.materials.new('bam');m.use_nodes=True;n=m.node_tree.nodes;I=n.new('ShaderNodeTexImage');I.image=img(X+'bamboo/diffuse.tga',False);p=n['Principled BSDF'];hs=n.new('ShaderNodeHueSaturation');hs.inputs['Value'].default_value=.45;hs.inputs['Saturation'].default_value=.6;L=m.node_tree.links.new;L(I.outputs[0],hs.inputs['Color']);L(hs.outputs[0],p.inputs['Base Color']);L(I.outputs[1],p.inputs['Alpha']);p.inputs['Roughness'].default_value=.75
+    b.data.materials.clear();b.data.materials.append(m)
+    k=0
+    for (x,y,n_) in [(-4.4,6.4,4),(4.4,5.0,4),(-4.5,14.6,5),(4.5,14.8,7),(5.5,17.,6),(-4.6,23.6,5),(4.3,-1.,2)]:
+        for _ in range(n_):
+            o=bpy.data.objects.new(f'bamboo{k}',b.data);k+=1;bpy.context.scene.collection.objects.link(o);s=rng.uniform(3.2,6.)/H;o.scale=(s,s,s*1.1);o.location=(x+rng.normal(0,.45),y+rng.normal(0,.8),-.05);o.rotation_euler=(rng.normal(0,.05),rng.normal(0,.05),rng.uniform(0,6.28))
+    b.location=(0,-60,0)
+    banner('banA',-2.6,12.6,4.3,(.30,.02,.015));banner('banB',2.7,20.,5.,(.30,.02,.015));banner('banC',-1.9,30.,5.5,(.02,.02,.024))
+    # light: cold overcast dusk + burning houses behind the enemies
+    w=bpy.data.worlds.new('w');bpy.context.scene.world=w;w.use_nodes=True;n=w.node_tree.nodes;L=w.node_tree.links.new;e=n.new('ShaderNodeTexEnvironment');e.image=bpy.data.images.load(X+'hdri/forest.exr')
+    bg=n['Background'];g=n.new('ShaderNodeTexGradient');tc=n.new('ShaderNodeTexCoord');sp=n.new('ShaderNodeSeparateXYZ');L(tc.outputs['Generated'],sp.inputs[0]);r=n.new('ShaderNodeValToRGB');mm=n.new('ShaderNodeMapRange');mm.inputs[1].default_value=-.2;mm.inputs[2].default_value=1;L(sp.outputs[2],mm.inputs[0]);L(mm.outputs[0],r.inputs[0])
+    r.color_ramp.elements[0].color=(.02,.02,.022,1);r.color_ramp.elements[1].color=(.42,.52,.66,1);q=r.color_ramp.elements.new(.18);q.color=(.34,.38,.44,1)
+    nz=n.new('ShaderNodeTexNoise');nz.inputs['Scale'].default_value=2.2;nz.inputs['Detail'].default_value=5;L(tc.outputs['Generated'],nz.inputs['Vector']);mx=n.new('ShaderNodeMix');mx.data_type='RGBA';mx.blend_type='MULTIPLY';mx.inputs[0].default_value=.9;L(r.outputs[0],mx.inputs[6]);c2=n.new('ShaderNodeValToRGB');c2.color_ramp.elements[0].position=.3;c2.color_ramp.elements[0].color=(.35,.35,.36,1);c2.color_ramp.elements[1].position=.7;c2.color_ramp.elements[1].color=(1.6,1.6,1.6,1);L(nz.outputs['Fac'],c2.inputs[0]);L(c2.outputs[0],mx.inputs[7]);L(mx.outputs[2],bg.inputs[0]);bg.inputs[1].default_value=.55
+    light('fireL',(-3.9,14.2,1.6),520,(1,.42,.12),.7,flick=.35);light('fireR',(4.2,18.5,2.0),900,(1,.40,.11),.9,flick=.35);light('fireFar',(-3,33,3),2600,(1,.42,.13),1.5,flick=.25)
+    light('fireNearR',(4.0,3.4,2.2),70,(1,.45,.16),.5,flick=.4)
+    light('fill',(.5,-3.5,3.2),330,(.70,.80,1),typ='AREA',rot=(1.3,0,0),size=4)
+    light('sky',(0,24,16),4200,(.62,.76,1),typ='AREA',rot=(-.75,0,0),size=12)
