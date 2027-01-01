@@ -46,7 +46,7 @@ for k in range(60):add(300+r.uniform(0,66),step(k),.018+.0005*k,r.uniform(-.7,.7
 # armour: short ringing clinks with every hard move
 def clink():
     n=int(.18*SR);q=np.arange(n)/SR;return sum(np.sin(2*np.pi*fr*q+r.uniform(0,6))*np.exp(-q*r.uniform(25,60)) for fr in r.uniform(1800,6800,5))/5
-for f0,c,g in((58,5,.05),(76,6,.06),(84,10,.10),(93,8,.07),(111,14,.12),(133,9,.10),(151,9,.09),(158,7,.07),(172,6,.06),(183,10,.10),(198,7,.07),(212,14,.12),(258,8,.07),(264,9,.10),(290,10,.09),(315,13,.11)):
+for f0,c,g in((58,5,.05),(76,6,.06),(84,10,.10),(93,8,.07),(117,14,.12),(133,9,.10),(151,9,.09),(158,7,.07),(172,6,.06),(183,10,.10),(190,7,.07),(197,7,.07),(214,14,.12),(258,8,.07),(264,9,.10),(290,10,.09),(315,13,.11)):
     for _ in range(c):add(f0+abs(r.normal(0,3.2)),clink(),g*r.uniform(.3,1),r.uniform(-.3,.3),.3)
 # swings
 sw=lambda i:(lambda y:y/np.abs(y).max())(rd(f'swosh/swosh-{i:02d}.flac'))
@@ -66,7 +66,8 @@ m(146,'wow/Sabre Katana Hilt on Blade.wav',1,.45,.1);m(150.5,'wow/Sabre Katana B
 def thud(f0=75,L=.5):
     n=int(L*SR);q=np.arange(n)/SR;return np.sin(2*np.pi*np.cumsum(f0*(1+np.exp(-q*40)))/SR)*np.exp(-q*13)+.7*bp(r.normal(0,1,n),120,1400)*np.exp(-q*28)
 for f,g in((84.6,.62),(183.5,.66),(263,.55)):add(f,thud(85),g,0,.15);add(f,bp(pick('hits/Hits/Hits.wav',int(f)%3),100,3500),.35,0,.2);m(f,'wow/Mace Sabre Blade.wav',int(f)%2,.62,0,.3,.5);y=bp(r.normal(0,1,int(.16*SR)),1500,9000)*np.exp(-np.arange(int(.16*SR))/SR*26);add(f+.5,y/np.abs(y).max(),.34,0,.2,1.,metal)
-for f,g,p in((97,.32,-.35),(111,.50,-.4),(198,.32,-.3),(212,.50,-.35),(290,.30,0),(315,.48,.15)):add(f,thud(60,.7),g,p,.25);add(f,step(1),.35,p,.2,.8)
+for f,g,p in((110,.32,-.35),(118,.50,-.4),(211,.34,-.3),(216,.50,-.35),(290,.30,0),(315,.48,.15)):add(f,thud(60,.7),g,p,.25);add(f,step(1),.35,p,.2,.8)
+add(190,step(0),.25,-.15,.15);add(195,step(1),.25,-.2,.15)
 m(101,'wow/Axe Spear Haft on Haft.wav',0,.22,-.5);m(200,'wow/Axe Sabre Haft on Hilt.wav',0,.28,-.3);m(278,'wow/Axe Sabre Haft on Hilt.wav',1,.28,-.3);add(277,bp(sw(5),300,8000),.16,.1,.3)
 # own breathing behind a cloth mask
 def breath(L,inn):
@@ -84,4 +85,4 @@ mix=mix*.62*duck[:,None]+metal*1.15
 from scipy.ndimage import maximum_filter1d,uniform_filter1d
 mix*=10**(-.5/20)/np.percentile(np.abs(mix),99.985)  # only true peaks reach the limiter
 pk=maximum_filter1d(np.abs(mix).max(1),int(.004*SR));g=uniform_filter1d(np.minimum(1,.84/np.maximum(pk,1e-9)),int(.004*SR));mix=np.clip(mix*g[:,None],-.88,.88)
-subprocess.run(['ffmpeg','-y','-v','error','-f','f32le','-ac','2','-ar',str(SR),'-i','-','-c:a','pcm_s16le','/home/user/work/gen/mix_v2.wav'],input=mix.astype(np.float32).tobytes())
+subprocess.run(['ffmpeg','-y','-v','error','-f','f32le','-ac','2','-ar',str(SR),'-i','-','-c:a','pcm_s16le','/home/user/work/gen/mix_v3.wav'],input=mix.astype(np.float32).tobytes())

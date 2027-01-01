@@ -2,6 +2,9 @@ import sys;sys.path.insert(0,'/home/user/work/src')
 import bpy,numpy as np,assets as a,env,choreo as ch,json
 from rig import *
 from mathutils import Matrix,Vector
+import os
+from mocap import Clip
+USE_MOCAP=os.environ.get('MOCAP','1')=='1'
 def setm(o,m):o.matrix_world=Matrix(m.tolist())
 def clone(n,arm,obs):
     A=arm.copy();A.data=arm.data;A.name=n;A.animation_data_clear();bpy.context.scene.collection.objects.link(A)
@@ -59,7 +62,7 @@ def build(static_only=False):
     wp={'A':a.spear('Spear'),'B':a.sabre('SabreEnemyB',L=.92,handle=.34,curve=.08,width=.04),'C':a.sabre('SabreEnemyC',L=.78,handle=.2,curve=.09,width=.042)};sh=a.shield('Shield')
     for k,e in en.items():
         arm=sold[k][0];b=Body(arm);ft=Feet();SW_=[];SH=[];rel=None
-        lie=Pose6((0,*e.lie))(0)
+        lie=Pose6((0,*e.lie))(0);mocs=[(t_,Clip(f"/home/user/work/mc/{t_['clip']}.bvh",yaw=t_['yaw'],mirror=t_.get('mirror',False))) for t_ in (getattr(e,'moc',[]) if USE_MOCAP else [])]
         for i,f in enumerate(Fr):
             root=T(e.pos(f));vel=(e.pos(f+1)-e.pos(f-1))/2;lf=float(e.leg(f)[0]);dr=float(e.drop(f)[0])
             fp=ft(root,vel);feet={}
@@ -86,6 +89,25 @@ def build(static_only=False):
                         pc=ap(D['pelvis'],b.h['pelvis']);K=T([pc[0]+s_*(.15),pc[1]+.34+(.05 if q=='l' else 0),.10])@R4(eul(72,0,s_*10))@T(-b.h['foot_'+q]);lf_=float(e.leg(f)[0])
                         return blend(K,base,lf_) if lf_>0 else blend(base,K,kn)
                     feet[q]=kf
+            knv={'l':np.array([0,-1.,0])+[.25,0,.0],'r':np.array([0,-1.,0])+[-.25,0,0]};hdr=eul(*e.head(f));pe=pe+bob;dpel=np.zeros(3);mw=0.;mq=None
+            for t_,cl in mocs:
+                sm=lambda a,b_:(lambda u:u*u*(3-2*u))(float(np.clip((f-a)/(b_-a),0,1)));w_=sm(*t_['win'])*(1-(sm(*t_['wout']) if t_['wout'] else 0))*t_.get('w',1.)
+                if w_<=0:continue
+                q_=cl.pose(b,t_['c0']+(f-t_['f0'])*t_['speed']);rb=lambda X,Y:blend(R4(X),R4(Y),w_)[:3,:3]
+                ws=w_*t_.get('spw',1.);rs=lambda X,Y:blend(R4(X),R4(Y),ws)[:3,:3];spn=[rs(x,y) for x,y in zip(spn,q_['spine'])];hdr=rs(hdr,q_['head'])
+                if t_['part']=='torso':rt=rb(rt,q_['pel'][1]);continue
+                hp_=b.h['pelvis'];fa=t_.get('fa',t_['f0']);s0=cl.pose(b,t_['c0']+(fa-t_['f0'])*t_['speed'])['pel'][0]+hp_;an=e.pos(fa);Pm=T([an[0]-s0[0],an[1]-s0[1],0])
+                zs=0.
+                if 'sink' in t_:
+                    a_,b_,am=t_['sink'];u=np.clip((f-a_)/(b_-a_),0,1);zs=-am*u*u+(.022*np.sin(np.pi*np.clip((f-b_)/5.,0,1)))
+                pj=ap(Pm,q_['pel'][0]+hp_)+[0,0,zs];old=root[:3,3]+hp_+pe;new=old*(1-w_)+pj*w_
+                pe=new-root[:3,3]-hp_;dpel=new-old;rt=rb(rt,q_['pel'][1]);mw=w_;mq=q_
+                for q in 'lr':
+                    fj=b.h['foot_'+q];M1=Pm@q_['feet'][q]@T(fj);M1[2,3]=max(M1[2,3]+zs,.06)
+                    def mf(D,M0=feet[q],M1=M1,fj=fj,w_=w_):
+                        X=M0(D) if callable(M0) else M0;return blend(X@T(fj),M1,w_)@T(-fj)
+                    feet[q]=mf;knv[q]=knv[q]*(1-w_)+q_['knee'][q]*w_
+            if rel is None:EW[k][i]=T(dpel)@EW[k][i]
             W=EW[k][i]
             if dr>0 and rel is None:rel=EW[k][i-1].copy();rf=f
             hs={}
@@ -97,12 +119,15 @@ def build(static_only=False):
                 def hd(D,q=q,G=G,k2=k2):
                     if k2<=0:return G
                     s=1 if q=='l' else -1
-                    Sh=ap(D['clavicle_'+q],b.h['upperarm_'+q]);w_=b.h['hand_'+q];lg=float(e.leg(f)[0]);sw_=.05*np.sin(f*.5+s);t=T(Sh+np.array([s*(.09+.26*lg),-.10+sw_-.12*lg,-.46]))@R4(eul(-12,s*40,0))@T(-w_);X=blend(G,t,ease(k2,'s'));c=ap(X,b.h['hand_'+q])
+                    Sh=ap(D['clavicle_'+q],b.h['upperarm_'+q]);w_=b.h['hand_'+q];lg=float(e.leg(f)[0]);sw_=.05*np.sin(f*.5+s);t=T(Sh+np.array([s*(.09+.26*lg),-.10+sw_-.12*lg,-.46]))@R4(eul(-12,s*40,0))@T(-w_);
+                    if mq is not None:
+                        v_=mq['wrist'][q];sg=unit(v_+[0,0,-.12]);a_=np.array([0,0,-1.]);t1=T(Sh+v_)@R4(Ro.align_vectors([sg],[a_])[0].as_matrix()@eul(-12,s*40,0))@T(-w_);t=blend(t@T(w_),t1@T(w_),mw)@T(-w_)
+                    X=blend(G,t,ease(k2,'s'));c=ap(X,b.h['hand_'+q])
                     g_=float(lf);zt=max(c[2],.07)*(1-g_)+np.clip(c[2],.07,.13)*g_;X=T([0,0,(zt-c[2])*k2])@X
                     return X
                 hs[q]=hd
             fw=np.array([0,-1.,0]);dn=np.array([0,.35,-1.])
-            D=b.solve(root,(pe+bob,rt),spn,eul(*e.head(f)),clv,hs,{'l':np.array([.75,0,0])+dn,'r':np.array([-.75,0,0])+dn},feet,{'l':fw+[.25,0,.0],'r':fw+[-.25,0,0]},curl=1-.55*lm)
+            D=b.solve(root,(pe,rt),spn,hdr,clv,hs,{'l':np.array([.75,0,0])+dn,'r':np.array([-.75,0,0])+dn},feet,knv,curl=1-.55*lm)
             if rel is not None:
                 # the weapon stays in the dying hand for five frames, then falls
                 if f-rf<5:W=D['hand_r']@np.linalg.inv(b.hand('r',rel,0,.6))@rel;loose=W
@@ -117,6 +142,14 @@ def build(static_only=False):
         b.bake(1);bake_obj(wp[k],SW_)
         if k=='C':bake_obj(sh,SH)
         for w in([wp[k],sh] if k=='C' else [wp[k]]):w['owner']=k
+    # the cloth of the split skirt is kept outside its own leg
+    import bmesh
+    for k in en:
+        n_=sold[k][0].name;t0=bpy.data.objects[n_+'_trousers']
+        for q in 'lr':
+            h=t0.copy();h.data=t0.data.copy();h.name=f'{n_}_leg_{q}';bpy.context.scene.collection.objects.link(h);bm=bmesh.new();bm.from_mesh(h.data)
+            bmesh.ops.delete(bm,geom=[v for v in bm.verts if v.co.x*(1 if q=='l' else -1)<.012 or v.co.z>.93],context='VERTS');bm.to_mesh(h.data);bm.free();h.hide_render=True
+            o=bpy.data.objects[f'{n_}_skirt_{q}'];m=o.modifiers.new('shr','SHRINKWRAP');m.target=h;m.wrap_method='NEAREST_SURFACEPOINT';m.wrap_mode='OUTSIDE';m.offset=.018;o.modifiers.move(len(o.modifiers)-1,1)
     print('closest hand to head f130-184: %.2f at %d'%HD)
     # the dead and the ones still coming
     def pose_static(n,src,pos,yaw,pel,rt,sp,hd):

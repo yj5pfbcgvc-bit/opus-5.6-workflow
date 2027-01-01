@@ -26,7 +26,7 @@ def ground():
     xs=np.concatenate([np.linspace(-30,-6,40,endpoint=False),np.linspace(-6,6,300,endpoint=False),np.linspace(6,30,41)]);ys=np.concatenate([np.linspace(-6,16,520,endpoint=False),np.linspace(16,70,160)])
     X_,Y=np.meshgrid(xs,ys);Z=height(X_,Y);n=len(xs);V=np.stack([X_,Y,Z],-1).reshape(-1,3);i=np.arange(len(V)).reshape(X_.shape)
     F=np.stack([i[:-1,:-1],i[:-1,1:],i[1:,1:],i[1:,:-1]],-1).reshape(-1,4)
-    m=M('mud',(.62,.50,.40),(.30,.23,.18),rough=(.22,.75),bump=1.,uv='obj',ns=2.2,pic='/home/user/work/tex/muddy_ground.jpg',ts=1.3,grime=0,dist=.02,wet=.35)
+    m=M('mud',(.95,.78,.64),(.50,.40,.33),rough=(.35,1.),bump=1.,uv='obj',ns=2.2,scan='brown_mud_02',ts=1.9,grime=0,dist=.05,wet=.35)
     # wet rim: darker and smoother towards the water line
     n=m.node_tree.nodes;L=m.node_tree.links.new;b=n['Principled BSDF'];geo=n.new('ShaderNodeNewGeometry');sp=n.new('ShaderNodeSeparateXYZ');L(geo.outputs['Position'],sp.inputs[0]);mr=n.new('ShaderNodeMapRange');mr.inputs[1].default_value=-.03;mr.inputs[2].default_value=.045;mr.inputs[3].default_value=1;mr.inputs[4].default_value=0;L(sp.outputs[2],mr.inputs[0])
     c=b.inputs['Base Color'].links[0].from_socket;r=b.inputs['Roughness'].links[0].from_socket
@@ -72,8 +72,8 @@ def roof(name,cx,cy,w,d,z,h,mat,axis='y',hip=0.):
     else:box(bV,bF,(cx,cy,z+h+.06),(w*(1-hip)+.1,.22,.26))
     mesh(name+'_ridge',bV,bF,mat,False);return o
 def house(i,x,y,w=6.,d=4.4,h=2.7,burnt=False):
-    wall=M('plaster',(.30,.27,.23),(.12,.10,.085),rough=(.8,.97),uv='obj',ns=1.7,bump=.8,grime=.95,dist=.03)
-    wood=M('timber',(.13,.085,.055),(.04,.026,.018),tex='wood.png',ts=1.2,uv='obj',rough=(.6,.9),bump=.9,grime=.6,dist=.008,wet=.1)
+    wall=M('plaster',(.72,.72,.74),(.36,.36,.37),rough=(.9,1.),uv='obj',ns=1.7,bump=.9,grime=.95,dist=.03,scan='rough_plaster_broken',ts=2.3)
+    wood=M('timber',(.62,.50,.42),(.28,.22,.18),scan='medieval_wood',ts=1.15,uv='obj',rough=(.8,1.),bump=.9,grime=.6,dist=.015,wet=.1)
     tile=M('tile',(.085,.088,.092),(.03,.033,.034),rough=(.35,.75),uv='rest',ns=3.5,bump=.7,grime=0,dist=.01,wet=.35)
     s=1 if x<0 else -1;fx=x+s*d/2  # face towards the street
     V=[];F=[];box(V,F,(x,y,h/2),(d,w,h));box(V,F,(x,y,h+.16),(d-.04,w-.04,.36));mesh(f'h{i}_w',V,F,wall,False)
@@ -206,6 +206,30 @@ def build():
         for _ in range(n_):
             o=bpy.data.objects.new(f'bamboo{k}',b.data);k+=1;bpy.context.scene.collection.objects.link(o);s=rng.uniform(3.2,6.)/H;o.scale=(s,s,s*1.1);o.location=(x+rng.normal(0,.45),y+rng.normal(0,.8),-.05);o.rotation_euler=(rng.normal(0,.05),rng.normal(0,.05),rng.uniform(0,6.28))
     b.location=(0,-60,0)
+    # Poly Haven props against the walls
+    rp=np.random.default_rng(4)
+    def prop(k,at):
+        old=set(bpy.data.objects);bpy.ops.import_scene.gltf(filepath=f'/home/user/work/ph/{k}/{k}_1k.gltf');new=[o for o in bpy.data.objects if o not in old]
+        for i,(x,y,tilt) in enumerate(at):
+            e=bpy.data.objects.new(f'prop_{k}{i}',None);bpy.context.scene.collection.objects.link(e);e.location=(x,y,float(height(np.array(x),np.array(y)))-.01);e.rotation_euler=(np.radians(tilt),0,rp.uniform(0,6.28))
+            if tilt:e.location.z+=.25
+            for o in new:
+                q=o if i==0 else o.copy()
+                if i:bpy.context.scene.collection.objects.link(q)
+                if o.parent is None or o.parent not in new:q.parent=e
+    prop('wicker_basket_01',[(-3.0,4.4,0),(3.35,7.9,0)]);prop('ceramic_vase_02',[(3.3,5.5,0)])
+    # plain nailed plank boxes, no handles or clasps
+    for i,(x,y,a_,k_) in enumerate(((3.9,7.3,.25,1.),(-3.6,10.4,-.4,.85),(-3.5,5.6,.5,1.1))):
+        V=[];F=[];q=np.array([[np.cos(a_),-np.sin(a_),0],[np.sin(a_),np.cos(a_),0],[0,0,1.]]);c0=np.array([x,y,float(height(np.array(x),np.array(y)))-.02]);w,d,h=.50*k_,.80*k_,.44*k_
+        B_=lambda c,s:box(V,F,c0+q@np.array(c,float),s,q)
+        B_((0,0,h/2),(w-.05,d-.05,h-.04))
+        for j in range(3):
+            z=h*(j+.5)/3
+            for g in(-1,1):B_((g*(w/2-.012),0,z),(.024,d,h/3-.012));B_((0,g*(d/2-.012),z),(w-.05,.024,h/3-.012))
+        for j in range(4):B_((w*(j-1.5)/4,0,h+.012),(w/4-.010,d+.03,.024))
+        for g in(-1,1):
+            for e_ in(-1,1):B_((g*(w/2+.012),e_*d*.36,h/2),(.026,.06,h))
+        mesh(f'box{i}',V,F,wood,False)
     banner('banA',-2.6,12.6,4.3,(.30,.02,.015));banner('banB',2.7,20.,5.,(.30,.02,.015));banner('banC',-1.9,30.,5.5,(.02,.02,.024))
     # light: cold overcast dusk + burning houses behind the enemies
     w=bpy.data.worlds.new('w');bpy.context.scene.world=w;w.use_nodes=True;n=w.node_tree.nodes;L=w.node_tree.links.new;e=n.new('ShaderNodeTexEnvironment');e.image=bpy.data.images.load(X+'hdri/forest.exr')

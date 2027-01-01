@@ -1,7 +1,7 @@
 import sys;sys.path.insert(0,'/home/user/work/src')
 import bpy,numpy as np,json,os,shutil
 O='/home/user/work/ue/SourceAssets/';G='/home/user/work/gen/'
-bpy.ops.wm.open_mainfile(filepath='/home/user/work/film_v2.blend');S=bpy.context.scene;S.frame_set(1)
+bpy.ops.wm.open_mainfile(filepath='/home/user/work/film_v3f.blend');S=bpy.context.scene;S.frame_set(1)
 import addon_utils;addon_utils.enable('io_scene_fbx')
 # ---- materials as plain data
 def spec(m):
@@ -9,7 +9,7 @@ def spec(m):
     for x in n:
         if x.type=='VALTORGB':d['base2'],d['base']=[list(e.color)[:3] for e in x.color_ramp.elements][:2]
         if x.type=='MAP_RANGE' and not x.inputs[3].is_linked and any(l.to_socket.name in('Roughness','A') for l in x.outputs[0].links):d['rough']=[x.inputs[3].default_value,x.inputs[4].default_value]
-        if x.type=='TEX_IMAGE':
+        if x.type=='TEX_IMAGE' and x.image and not any(k in x.image.name+x.image.filepath for k in('_rough_','_disp_','_nor_','_arm_')):
             f=os.path.basename(bpy.path.abspath(x.image.filepath));f2=f.replace(' ','_');src=bpy.path.abspath(x.image.filepath)
             if f=='diffuse.tga':f2='bamboo_diffuse.tga'
             if not os.path.exists(O+f2):shutil.copy(src,O+f2)
@@ -23,7 +23,7 @@ for k,d in mats.items():
 def flat(o,dg):
     """modifiers applied (not the armature), one tile-scaled uv channel"""
     for m in o.modifiers:
-        if m.type=='ARMATURE':m.show_viewport=False
+        if m.type in('ARMATURE','SHRINKWRAP'):m.show_viewport=False
         if m.type=='SUBSURF':m.levels=1
 def mesh_from(o):
     dg=bpy.context.evaluated_depsgraph_get();e=o.evaluated_get(dg);return bpy.data.meshes.new_from_object(e,preserve_all_data_layers=True,depsgraph=dg)
@@ -50,7 +50,7 @@ def export(name,obs,anim=False):
 for o in bpy.data.objects:
     if o.type=='MESH':flat(o,None)
 arms=[o for o in bpy.data.objects if o.type=='ARMATURE'];weap=[o for o in bpy.data.objects if o.type=='MESH' and not o.parent and o.animation_data and o.animation_data.action and not o.name.startswith('ban')]
-env=[o for o in bpy.data.objects if o.type=='MESH' and not o.parent and o not in weap and o.location.y>-50]
+env=[o for o in bpy.data.objects if o.type=='MESH' and (not o.parent or o.parent.type=='EMPTY') and o not in weap and o.location.y>-50]
 # ---- animation data in Unreal space (cm, left-handed, y flipped)
 F=np.diag([1,-1,1.])
 def rotator(R):  # columns = axes in UE space
@@ -62,7 +62,7 @@ def track(Ms,cam=False):
         if cam:f=F@M[:3,1];u=F@M[:3,2];R=np.stack([f,np.cross(u,f),u],1)
         L.append((F@M[:3,3]*100).round(3).tolist());A.append(rotator(R))
     return {'loc':L,'rot_rpy':np.degrees(np.unwrap(np.array(A),axis=0)).round(4).tolist()}
-info=json.load(open(G+'info_v2.json'));out={'fps':24,'frames':372,'materials':mats,'camera':track(info['cam'],True),'focal_length':20,'sensor_width':36,'weapons':{},'characters':[],'visible_from':{},'lights':[],'sparks':info['sparks'],'blood':info['blood']}
+info=json.load(open(G+'info_v3f.json'));out={'fps':24,'frames':372,'materials':mats,'camera':track(info['cam'],True),'focal_length':20,'sensor_width':36,'weapons':{},'characters':[],'visible_from':{},'lights':[],'sparks':info['sparks'],'blood':info['blood']}
 W={o.name:[] for o in weap}
 for f in range(1,373):
     S.frame_set(f)
@@ -84,7 +84,7 @@ for o in bpy.data.objects:
 for A in arms:
     new=[]
     A.data.pose_position='POSE'
-    for o in [o for o in bpy.data.objects if o.parent==A and o.type=='MESH']:
+    for o in [o for o in bpy.data.objects if o.parent==A and o.type=='MESH' and '_leg_' not in o.name]:
         vg=[g.name for g in o.vertex_groups];me=mesh_from(o);uvfix(me);q=bpy.data.objects.new(o.name+'_x',me);S.collection.objects.link(q)
         if not q.vertex_groups:
             for g in vg:q.vertex_groups.new(name=g)
@@ -106,13 +106,16 @@ for k,L in by.items():
     q=bpy.context.object;q.name='ENV_'+k;export('ENV_'+k,[q]);out['env'].append('ENV_'+k)
 # normal maps from the same heights that drive the bump in Blender (DirectX green)
 from PIL import Image
+shutil.copy(G+'noise.png',O+'noise.png')
 def nmap(src,dst,ch,k):
     im=np.asarray(Image.open(src).convert('RGB'),float)/255;hh=im[...,1] if ch else im.mean(-1)
     dx=(np.roll(hh,-1,1)-np.roll(hh,1,1))*k;dy=(np.roll(hh,-1,0)-np.roll(hh,1,0))*k;n=np.stack([-dx,-dy,np.ones_like(hh)],-1);n/=np.linalg.norm(n,axis=-1,keepdims=True);Image.fromarray((n*127.5+127.5).astype(np.uint8)).save(dst)
 for d in mats.values():
     t=d.get('tex')
     if t and not d.get('alpha'):
-        d['normal']=t.rsplit('.',1)[0]+'_n.png';nmap(O+t,O+d['normal'],d.get('mask'),6. if d.get('mask') else 3.)
+        d['normal']=t.rsplit('.',1)[0]+'_n.png';gl=sorted(__import__('glob').glob('/home/user/work/ph/**/'+t.split('_diff_')[0]+'_nor_gl_*.jpg',recursive=True)) if '_diff_' in t else []
+        if gl:im=np.asarray(Image.open(gl[0]).convert('RGB')).copy();im[...,1]=255-im[...,1];Image.fromarray(im).save(O+d['normal'])
+        else:nmap(O+t,O+d['normal'],d.get('mask'),6. if d.get('mask') else 3.)
 nmap(O+'noise.png',O+'noise_n.png',True,5.)
 for d in mats.values():d.setdefault('normal','noise_n.png' if not d.get('alpha') else None)
 out['fires']=[[-345,-1370,0],[390,-1830,0],[-320,-3200,0]];out['wound']=info.get('wound',{})

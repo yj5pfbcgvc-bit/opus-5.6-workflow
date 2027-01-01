@@ -81,10 +81,10 @@ class Body:
         for q in 'lr':
             b='skirt_'+q
             if b in s.B:
-                rel=D['pelvis'][:3,:3].T@D['thigh_'+q][:3,:3];g=Ro.from_matrix(rel).as_rotvec()*.62
+                rel=D['pelvis'][:3,:3].T@D['thigh_'+q][:3,:3];g=Ro.from_matrix(rel).as_rotvec()*.96
                 pv=s.__dict__.setdefault('sk',{}).get(q);vel=s.__dict__.setdefault('sv',{}).get(q,np.zeros(3))
                 if pv is None:pv=g
-                vel=vel*.62+(g-pv)*.20;pv=pv+vel;s.sk[q]=pv;s.sv[q]=vel
+                vel=vel*.28+(g-pv)*.68;pv=pv+vel;s.sk[q]=pv;s.sv[q]=vel
                 D[b]=D['pelvis']@at(h[b],Ro.from_rotvec(pv).as_matrix())
         return D
     def key(s,D):

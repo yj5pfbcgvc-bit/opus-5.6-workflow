@@ -6,7 +6,7 @@ def img(p,data=True):
     i=bpy.data.images.load(p,check_existing=True)
     if data:i.colorspace_settings.name='Non-Color'
     return i
-def M(name,c1,c2=None,rough=(.55,.85),metal=0.,tex=None,ts=.2,mc=(.45,.43,.40),mr=.38,bump=.4,grime=.5,wet=.0,sss=0.,ns=6.,uv='cyl',pic=None,clear=0.,dist=.004):
+def M(name,c1,c2=None,rough=(.55,.85),metal=0.,tex=None,ts=.2,mc=(.45,.43,.40),mr=.38,bump=.4,grime=.5,wet=.0,sss=0.,ns=6.,uv='cyl',pic=None,clear=0.,dist=.004,scan=None):
     """layered PBR material: noise colour variation, mud towards the feet, optional tile mask (R=metal,G=height,B=wear)"""
     m=bpy.data.materials.get(name)
     if m:return m
@@ -37,6 +37,12 @@ def M(name,c1,c2=None,rough=(.55,.85),metal=0.,tex=None,ts=.2,mc=(.45,.43,.40),m
         I=n.new('ShaderNodeTexImage');I.image=img(pic,False);L(src,I.inputs[0])
         if uv=='obj':I.projection='BOX';I.projection_blend=.25
         x=n.new('ShaderNodeMix');x.data_type='RGBA';x.blend_type='MULTIPLY';x.inputs[0].default_value=1;L(col,x.inputs[6]);L(I.outputs[0],x.inputs[7]);col=x.outputs[2];h=I.outputs[0]
+    if scan:   # Poly Haven scan: colour, roughness and height, box projected
+        mp=n.new('ShaderNodeMapping');mp.inputs['Scale'].default_value=(1/ts,)*3;L(tc.outputs['Object'],mp.inputs[0]);sm={}
+        for k_ in('diff','rough','disp'):
+            I=n.new('ShaderNodeTexImage');I.image=img(f'/home/user/work/ph/{scan}/{scan}_{k_}_2k.jpg',k_!='diff');I.projection='BOX';I.projection_blend=.25;L(mp.outputs[0],I.inputs[0]);sm[k_]=I.outputs[0]
+        x=n.new('ShaderNodeMix');x.data_type='RGBA';x.blend_type='MULTIPLY';x.inputs[0].default_value=1;L(sm['diff'],x.inputs[6]);L(col,x.inputs[7]);col=x.outputs[2]
+        a_=n.new('ShaderNodeMath');a_.operation='MULTIPLY';L(sm['rough'],a_.inputs[0]);L(ro,a_.inputs[1]);ro=a_.outputs[0];h=sm['disp']
     if tex:
         I=n.new('ShaderNodeTexImage');I.image=img(G+tex);L(src,I.inputs[0])
         if uv=='obj':I.projection='BOX';I.projection_blend=.25
@@ -255,7 +261,7 @@ def soldier(name,coat=(.17,.025,.018),helmet='li',face=True,maxw=0.,old=0.,only_
         k=part(c+'skirt_'+q,P,['helper-skirt'],A,lambda p:.045+.05*np.clip((1.0-p[:,2])/.6,0,1)+.006*(sg>0),keep=(z>.36)&(z<1.0)&(P[:,0]*sg>-.02),mat=coatm,smooth=3,sub=2,thick=.006)
         cyl(k,R=.2);folds(k,.020,9.,sg);k.vertex_groups.clear();gp=k.vertex_groups.new(name='pelvis');gq=k.vertex_groups.new(name='skirt_'+q)
         for v in k.data.vertices:
-            u=float(np.clip((.97-v.co.z)/.34,0,1));u=u*u*(3-2*u);gp.add([v.index],1-u,'REPLACE');gq.add([v.index],u,'REPLACE')
+            u=float(np.clip((.98-v.co.z)/.24,0,1));u=u*u*(3-2*u);gp.add([v.index],1-u,'REPLACE');gq.add([v.index],u,'REPLACE')
         O.append(k)
     for q,sg in(('l',1),('r',-1)):
         a,b=J['upperarm_'+q][0],J['lowerarm_'+q][0];ax=(b-a)/np.linalg.norm(b-a);tt=(P-a)@ax/np.linalg.norm(b-a)
@@ -270,7 +276,10 @@ def soldier(name,coat=(.17,.025,.018),helmet='li',face=True,maxw=0.,old=0.,only_
     else:
         H.append(lathe(c+'helm',[(r+.006,-.03),(r+.006,0)]+[(x,zz*1.35) for x,zz in dome]+[(.014,.185),(.010,.25),(.001,.26)],iron,48,sx=sx,mod=ribs))
         H.append(lathe(c+'band',[(r+.008,-.03),(r+.012,-.028),(r+.012,.0),(r+.008,.004)],brass,48,sx=sx))
-        V=[(-.10,-r*.92-.003,-.012),(.10,-r*.92-.003,-.012),(-.075,-r-.055,-.022),(.075,-r-.055,-.022)];H.append(mesh(c+'visor',V,[(0,1,3,2)],iron,False));H[-1].modifiers.new('s','SOLIDIFY').thickness=.003
+        n_=17;V=[];vm=M('visor',(.16,.16,.17),(.07,.07,.075),rough=(.55,.8),metal=1.,bump=.4,grime=.3)
+        for i in range(n_):
+            t=(i/(n_-1)-.5)*1.5;w_=.024*(1-(abs(t)/.75)**2.5)+.002;cs=np.array([np.sin(t),-np.cos(t)]);V+=[(cs[0]*r*.99,cs[1]*r*.99,-.006),(cs[0]*(r+w_),cs[1]*(r+w_),-.016)]
+        H.append(mesh(c+'visor',V,[(2*i,2*i+2,2*i+3,2*i+1) for i in range(n_-1)],vm,False));H[-1].modifiers.new('s','SOLIDIFY').thickness=.003
     red=M('redhair',(.35,.02,.015),(.12,.008,.006),rough=(.6,.8),bump=0,grime=.2)
     H.append(tuft(c+'plume',(0,0,.17 if helmet=='li' else .25),.13,red,90,down=(0,.55,-.6),spread=.03))
     av=lathe(c+'aventail',[(r+.012,-.02),(r+.02,-.08),(r+.045,-.155),(r+.085,-.215)],coatm,40,.80,2*np.pi-.80,sx=sx+.03);av.modifiers.new('s','SOLIDIFY').thickness=.007;H.append(av)
