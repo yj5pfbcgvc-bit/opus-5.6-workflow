@@ -20,15 +20,17 @@
 - 雨、火焰、火星、血点用 Niagara 重做（预演里是后期加的）。火焰位置有占位点，其余触发帧和位置在 `SourceAssets/scene.json` 的 `sparks`、`blood`、`wound`
 - 裙甲在 Blender 里有防穿模处理，导出后没有，UE 里建议用布料模拟
 - 焦木堆的余烬发光没有导出，需要在材质里加自发光
-- 布纹叠层、下摆泥污、浸湿、铁片锈迹、刀和衣服上的血迹只在 Blender 材质里，导出的是简化材质，需要在 UE 里重做
-- 手部的青筋、指节纹和泥已烘成 `skin_tint.png` 和 `skin_tint_n.png`，会自动接到皮肤材质
+- 下摆泥污、布料浸湿、铁片锈迹、刀和衣服上的血迹只在 Blender 材质里，导出的是简化材质，需要在 UE 里重做
+- 皮肤材质已接好三张图：`skin_tint.png`（泥、青筋、发红）、`skin_tint_n.png`（青筋、肌腱、指节纹）、`skin_rough.png`（湿斑、雨点、泥）
+- 布料和皮革已接好细节法线和明暗：rough_linen、hessian_230、brown_leather
+- `build_ming.py` 开头有三个好调的常量：`FSTOP`（光圈，数值越小背景越虚）、`EXPOSURE_BIAS`（亮度）、`DETAIL_NORMAL`（布纹深浅）。曝光已和光圈脱钩，改光圈不会变暗
 - 灯光强度和曝光需要看着画面调
 
 ## 素材来源
 | 内容 | 来源 | 许可 |
 |---|---|---|
 | 人体基础模型和骨骼 | MakeHuman / MPFB2（取自 anny 0.6.2 包） | CC0 |
-| 地面、土墙、木料贴图，竹篮、陶罐 | Poly Haven：brown_mud_02、rough_plaster_broken、medieval_wood、castle_brick_07（调成青灰色）、wicker_basket_01、ceramic_vase_02 | CC0 |
+| 地面、土墙、木料贴图，竹篮、陶罐 | Poly Haven：brown_mud_02、rough_plaster_broken、medieval_wood、castle_brick_07（调成青灰色）、rough_linen、hessian_230、brown_leather、wicker_basket_01、ceramic_vase_02 | CC0 |
 | 冲刺、后退、倒地动作 | CMU Graphics Lab Motion Capture Database（mocap.cs.cmu.edu） | 可自由使用、修改、分发 |
 | 第二名敌人第二刀的躯干动作 | Touché 剑术数据集，Dehesa 等，巴斯大学，researchdata.bath.ac.uk/754 | **CC BY 4.0，必须署名**，有改动 |
 | 草、枯枝贴图 | OpenGameArt: 60-cc0-vegetation-textures | CC0 |

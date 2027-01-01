@@ -7,7 +7,7 @@ import addon_utils;addon_utils.enable('io_scene_fbx')
 # ---- materials as plain data
 def spec(m):
     n=m.node_tree.nodes;p=n.get('Principled BSDF');d={'rough':[p.inputs['Roughness'].default_value]*2,'metal':p.inputs['Metallic'].default_value,'base':list(p.inputs['Base Color'].default_value)[:3],'base2':list(p.inputs['Base Color'].default_value)[:3],'coat':p.inputs['Coat Weight'].default_value}
-    for x in n:
+    for x in ([] if 'key' in m else n):   # materials made by assets.M are read from their key below
         if x.type=='VALTORGB':d['base2'],d['base']=[list(e.color)[:3] for e in x.color_ramp.elements][:2]
         if x.type=='MAP_RANGE' and not x.inputs[3].is_linked and any(l.to_socket.name in('Roughness','A') for l in x.outputs[0].links):d['rough']=[x.inputs[3].default_value,x.inputs[4].default_value]
         if x.type=='TEX_IMAGE' and x.image and not any(k in x.image.name+x.image.filepath for k in('_rough_','_disp_','_nor_','_arm_')):
@@ -22,7 +22,7 @@ def spec(m):
         d.update(rough=list(k['rough']),base=list(k['c1']),base2=list(k['c2'] or [x*.45 for x in k['c1']]),metal=k['metal']);f=k['tex'] or (k['scan'] and k['scan']+'_diff_2k.jpg')
         for q in('tex','ts','mask','alpha','inlay'):d.pop(q,None)
         if m.name.startswith('skin'):
-            d.update(tex='skin_tint.png',alpha=False,mask=False,ts=1.)
+            d.update(tex='skin_tint.png',alpha=False,mask=False,ts=1.,rough_tex='skin_rough.png',coat=0.)   # wet patches are in the roughness map
         elif f:
             src=G+f if k['tex'] else f"/home/user/work/ph/{k['scan']}/{f}"
             if k['sat']!=1 or k['val']!=1:   # same grey-down as the hue/saturation node, in linear light
@@ -30,18 +30,35 @@ def spec(m):
             elif not os.path.exists(O+f):shutil.copy(src,O+f)
             d.update(tex=f,ts=k['ts'],alpha=False,mask=bool(k['tex']))
             if k['tex'] in('studs.png','lames.png'):d['inlay']=list(k['mc'])
-        elif k['pic']:raise SystemExit('pic material not handled '+m.name)
+        if k['fab']:d['detail']={'normal':k['fab'][0]+'_detail_n.png','height':k['fab'][0]+'_detail_h.png','tiling':d.get('ts',1.)/k['fab'][1],'strength':.8}   # uv0 is already divided by ts
+        elif k['pic'] and not f:raise SystemExit('pic material not handled '+m.name)
     return d
 def skin_maps():
     """hand detail (handmap.py) laid out in the full body uv: colour multiplier and normal"""
     n=4096;c=json.load(open(G+'hand_crop.json'));x0,y0,w=[int(round(v*n)) for v in c];M_=np.asarray(Image.open(G+'hand_m.png').convert('RGB').resize((w,w),Image.LANCZOS))/255.;T=np.ones((n,n,3))
     t=np.ones((w,w,3))
-    for q,col,a in((0,(.9,.45,.42),.75),(2,(.38,.58,.85),.72),(1,(.11,.11,.11),.95)):z=(M_[...,q]*a)[...,None];t=t*(1-z)+np.array(col)*z*t.max(2,keepdims=True)
+    for q,col,a in((0,(.9,.45,.42),.75),(2,(.38,.58,.85),.50),(1,(.11,.11,.11),.95)):z=(M_[...,q]*a)[...,None];t=t*(1-z)+np.array(col)*z*t.max(2,keepdims=True)
     ya=n-y0-w;T[ya:ya+w,x0:x0+w]=t;Image.fromarray((np.clip(T,0,1)**(1/2.2)*255).astype(np.uint8)).save(O+'skin_tint.png')
     import cv2
-    h=cv2.resize(cv2.imread(G+'hand_h.png',-1).astype(np.float32)/65535,(w,w),interpolation=cv2.INTER_AREA);gy,gx=np.gradient(h);k=5.;N_=np.dstack([-gx*k,-gy*k,np.ones_like(h)]);N_/=np.linalg.norm(N_,axis=2,keepdims=True)
+    h=cv2.resize(cv2.imread(G+'hand_h.png',-1).astype(np.float32)/65535,(w,w),interpolation=cv2.INTER_AREA);gy,gx=np.gradient(h);k=15.;N_=np.dstack([-gx*k,-gy*k,np.ones_like(h)]);N_/=np.linalg.norm(N_,axis=2,keepdims=True)
     F_=np.zeros((n,n,3));F_[...,2]=1;F_[ya:ya+w,x0:x0+w]=N_;Image.fromarray(((F_*.5+.5)*255).astype(np.uint8)).save(O+'skin_tint_n.png')
-skin_maps()
+def skin_rough():
+    """roughness of the same skin: dry, rain patches and drops, matt dirt (G channel used)"""
+    import cv2
+    n=4096;r=np.random.default_rng(5);g=lambda s:(lambda q:(q-q.mean())/q.std())(cv2.resize(cv2.GaussianBlur(r.normal(size=(n//4,n//4)).astype(np.float32),(0,0),s/4),(n,n)))
+    wet=np.clip((g(36)*.8+g(12)*.35)*1.6-.1,0,1);dr=np.zeros((n,n),np.float32)
+    for x,y,q in zip(r.integers(0,n,26000),r.integers(0,n,26000),r.integers(2,6,26000)):cv2.circle(dr,(int(x),int(y)),int(q),1.,-1,cv2.LINE_AA)
+    R=.62-.38*np.maximum(wet,dr);c=json.load(open(G+'hand_crop.json'));x0,y0,w=[int(round(v*n)) for v in c];ya=n-y0-w;dirt=np.asarray(Image.open(G+'hand_m.png').convert('RGB').resize((w,w),Image.LANCZOS))[...,1]/255.
+    R[ya:ya+w,x0:x0+w]+=(.78-R[ya:ya+w,x0:x0+w])*dirt*.6;Image.fromarray((np.clip(R,0,1)*255).astype(np.uint8)).convert('RGB').resize((2048,2048),Image.LANCZOS).save(O+'skin_rough.png')
+def detail_maps():
+    from assets import FAB
+    for a,size,lo,hi,_ in FAB.values():   # cloth and leather close-up relief: DirectX normal and a brightness factor (0..1 = x0.45..x1.25)
+        P=f'/home/user/work/ph/{a}/{a}_'
+        im=np.asarray(Image.open(P+'nor_gl_2k.jpg').convert('RGB').resize((1024,1024),Image.LANCZOS)).copy();im[...,1]=255-im[...,1];Image.fromarray(im).save(O+a+'_detail_n.png')
+        h=np.asarray(Image.open(P+'disp_2k.jpg').convert('L').resize((1024,1024),Image.LANCZOS))/255.;Image.fromarray((np.clip((h-lo)/(hi-lo),0,1)*255).astype(np.uint8)).convert('RGB').save(O+a+'_detail_h.png')
+for f_ in os.listdir(O):   # this folder holds only what this script writes
+    if f_.endswith(('.png','.jpg','.tga')):os.remove(O+f_)
+skin_maps();skin_rough();detail_maps()
 mats={m.name:spec(m) for m in bpy.data.materials if m.node_tree and m.users}
 for k,d in mats.items():
     if d.get('tex') not in('studs.png','lames.png'):d.pop('inlay',None)
@@ -145,4 +162,8 @@ for d in mats.values():
 nmap(O+'noise.png',O+'noise_n.png',True,5.)
 for d in mats.values():d.setdefault('normal','noise_n.png' if not d.get('alpha') else None)
 out['fires']=[[-345,-1370,0],[390,-1830,0],[-320,-3200,0]];out['wound']=info.get('wound',{})
+used={v for d in mats.values() for v in(d.get('tex'),d.get('normal'),d.get('rough_tex'),*(d['detail'][q] for q in('normal','height') if d.get('detail')))}|{'noise.png'}
+for f_ in os.listdir(O):
+    if f_.endswith(('.png','.jpg','.tga')) and f_ not in used:print('unused texture removed',f_);os.remove(O+f_)
+bad=[v for v in used if v and not os.path.exists(O+v)];assert not bad,bad
 json.dump(out,open(O+'scene.json','w'));print('materials',len(mats),{k:v.get('tex') for k,v in mats.items()})

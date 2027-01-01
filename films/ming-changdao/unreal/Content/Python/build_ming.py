@@ -7,6 +7,11 @@ ROOT = u.Paths.convert_relative_path_to_full(u.Paths.project_dir())
 SRC = os.path.join(ROOT, 'SourceAssets')
 D = json.load(open(os.path.join(SRC, 'scene.json'), encoding='utf-8'))
 PKG = '/Game/Ming'
+
+# ---- look: tune these first
+FSTOP = 11.0            # camera aperture, same as version 5 in Blender; lower = more background blur (version 4 was 5.0)
+EXPOSURE_BIAS = 0.25    # brightness in stops; FSTOP does not change it, see 'apply_physical_camera' below
+DETAIL_NORMAL = 1.0     # cloth and leather relief, 0 = off
 AT = u.AssetToolsHelpers.get_asset_tools()
 EAL = u.EditorAssetLibrary
 MEL = u.MaterialEditingLibrary
@@ -56,7 +61,7 @@ def textures():
     return T
 
 
-MASKS = {d['tex'] for d in D['materials'].values() if d.get('mask')} | {'noise.png'}
+MASKS = {d['tex'] for d in D['materials'].values() if d.get('mask')} | {'noise.png'} | {d['rough_tex'] for d in D['materials'].values() if d.get('rough_tex')} | {d['detail']['height'] for d in D['materials'].values() if d.get('detail')}
 
 
 def material(name, d, T):
@@ -101,7 +106,22 @@ def material(name, d, T):
                 P(s, 'A', MP.MP_OPACITY_MASK)
     if d.get('normal') and d['normal'] in T:
         q = E(u.MaterialExpressionTextureSample, -350, 800); q.set_editor_property('texture', T[d['normal']])
-        q.set_editor_property('sampler_type', u.MaterialSamplerType.SAMPLERTYPE_NORMAL); P(q, 'RGB', MP.MP_NORMAL)
+        q.set_editor_property('sampler_type', u.MaterialSamplerType.SAMPLERTYPE_NORMAL); nrm = q
+    else: nrm = None
+    dt = d.get('detail')
+    if dt and dt['normal'] in T and dt['height'] in T:   # linen, hessian or leather close-up, tiled on its own scale
+        uv = E(u.MaterialExpressionTextureCoordinate, -1200, 1000); uv.set_editor_property('u_tiling', dt['tiling']); uv.set_editor_property('v_tiling', dt['tiling'])
+        dn = E(u.MaterialExpressionTextureSample, -900, 1000); dn.set_editor_property('texture', T[dt['normal']]); dn.set_editor_property('sampler_type', u.MaterialSamplerType.SAMPLERTYPE_NORMAL); C(uv, '', dn, 'UVs')
+        k = dt['strength'] * DETAIL_NORMAL
+        if nrm:   # add the slopes of both normals, keep the height of the base one; the engine normalises the result
+            sl = E(u.MaterialExpressionMultiply, -600, 1000); C(dn, 'RGB', sl, 'A'); C(rgb((k, k, 0), -900, 1200), '', sl, 'B')
+            ad = E(u.MaterialExpressionAdd, -200, 900); C(nrm, 'RGB', ad, 'A'); C(sl, '', ad, 'B'); P(ad, '', MP.MP_NORMAL)
+        else: P(dn, 'RGB', MP.MP_NORMAL)
+        dh = sample(dt['height'], -900, 1350, True); C(uv, '', dh, 'UVs')
+        sh = E(u.MaterialExpressionMultiply, -150, -100); C(col, '', sh, 'A'); C(lerp(num(.45, -900, 1550), num(1.25, -900, 1620), dh, 'G', -600, 1450), '', sh, 'B'); col = sh
+    elif nrm: P(nrm, 'RGB', MP.MP_NORMAL)
+    if d.get('rough_tex') in T:   # skin: wet patches, drops and matt dirt
+        rs = sample(d['rough_tex'], -900, 1800, True); rough = E(u.MaterialExpressionMultiply, -600, 1800); C(rs, 'G', rough, 'A'); C(num(1.0, -900, 2000), '', rough, 'B')
     if d.get('coat'):   # rain film: the Blender clear coat becomes lower roughness here
         wet = E(u.MaterialExpressionMultiply, -200, 500); C(rough, '', wet, 'A'); C(num(1 - .6 * d['coat'], -350, 700), '', wet, 'B'); rough = wet
     P(col, '', MP.MP_BASE_COLOR); P(rough, '', MP.MP_ROUGHNESS)
@@ -211,7 +231,7 @@ def main():
         f = ACT.spawn_actor_from_class(u.ExponentialHeightFog, Z, R0); fc = f.component
         fc.set_editor_property('fog_density', .09); fc.set_editor_property('fog_height_falloff', .05); fc.set_editor_property('enable_volumetric_fog', True); fc.set_editor_property('volumetric_fog_extinction_scale', 1.6)
         v = ACT.spawn_actor_from_class(u.PostProcessVolume, Z, R0); v.set_editor_property('unbound', True); q = v.get_editor_property('settings')
-        for a, b in (('auto_exposure_method', u.AutoExposureMethod.AEM_MANUAL), ('auto_exposure_bias', 9.5), ('film_grain_intensity', .35), ('vignette_intensity', .55), ('scene_fringe_intensity', .6), ('motion_blur_amount', .5), ('bloom_intensity', .7), ('white_temp', 6100.0)):
+        for a, b in (('auto_exposure_method', u.AutoExposureMethod.AEM_MANUAL), ('auto_exposure_bias', EXPOSURE_BIAS), ('auto_exposure_apply_physical_camera_exposure', False), ('film_grain_intensity', .35), ('vignette_intensity', .55), ('scene_fringe_intensity', .6), ('motion_blur_amount', .5), ('bloom_intensity', .7), ('white_temp', 6100.0)):
             q.set_editor_property('override_' + a, True); q.set_editor_property(a, b)
         v.set_editor_property('settings', q)
         prog.enter_progress_frame(1, 'Sequence')
@@ -228,7 +248,7 @@ def main():
                 p = x.get_editor_property('params'); p.set_editor_property('animation', AN[n]); x.set_editor_property('params', p)
         cam = ACT.spawn_actor_from_class(u.CineCameraActor, Z, R0); cam.set_actor_label('FPCamera'); cc = cam.get_cine_camera_component()
         fb = cc.get_editor_property('filmback'); fb.set_editor_property('sensor_width', float(D['sensor_width'])); fb.set_editor_property('sensor_height', D['sensor_width'] * 9 / 16); cc.set_editor_property('filmback', fb)
-        cc.set_editor_property('current_focal_length', float(D['focal_length'])); cc.set_editor_property('current_aperture', 3.2); cc.set_editor_property('custom_near_clipping_plane', 3.0) if hasattr(cc, 'custom_near_clipping_plane') else None
+        cc.set_editor_property('current_focal_length', float(D['focal_length'])); cc.set_editor_property('current_aperture', FSTOP); cc.set_editor_property('custom_near_clipping_plane', 3.0) if hasattr(cc, 'custom_near_clipping_plane') else None
         fo = cc.get_editor_property('focus_settings'); fo.set_editor_property('focus_method', u.CameraFocusMethod.MANUAL); fo.set_editor_property('manual_focus_distance', 250.0); cc.set_editor_property('focus_settings', fo)
         b = seq.add_possessable(cam); key_transform(b, D['camera'])
         bc = seq.add_possessable(cc); t = bc.add_track(u.MovieSceneFloatTrack); t.set_property_name_and_path('ManualFocusDistance', 'FocusSettings.ManualFocusDistance'); x = t.add_section(); x.set_range(1, D['frames'] + 1)
