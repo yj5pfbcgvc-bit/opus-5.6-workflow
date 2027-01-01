@@ -26,8 +26,16 @@ def task(name, dest, opt=None):
     if opt: t.options = opt
     AT.import_asset_tasks([t])
     got = [EAL.load_asset(p) for p in t.imported_object_paths]
-    if not got: u.log_warning('nothing imported from ' + name)
-    return [g for g in got if g]
+    if not [g for g in got if g] and name.lower().endswith('.fbx'):
+        # the classic importer may be gone in this engine version: let Interchange import with its defaults
+        u.log_warning('classic FBX import gave nothing for %s, trying Interchange' % name)
+        u.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 1')
+        t.options = None; AT.import_asset_tasks([t])
+        got = [EAL.load_asset(p) for p in t.imported_object_paths] or [EAL.load_asset(p) for p in EAL.list_assets(dest) if name[:-4] in p]
+        u.SystemLibrary.execute_console_command(None, 'Interchange.FeatureFlags.Import.FBX 0')
+    got = [g for g in got if g]
+    if not got: raise RuntimeError('Import failed, stopping: ' + name)
+    return got
 
 
 def textures():
@@ -36,7 +44,11 @@ def textures():
         if f.lower().endswith(('.png', '.jpg', '.tga')):
             for a in task(f, PKG + '/Textures'):
                 if isinstance(a, u.Texture2D):
-                    if f in MASKS:
+                    if f.endswith('_n.png'):
+                        a.set_editor_property('srgb', False)
+                        a.set_editor_property('compression_settings', u.TextureCompressionSettings.TC_NORMALMAP)
+                        EAL.save_loaded_asset(a)
+                    elif f in MASKS:
                         a.set_editor_property('srgb', False)
                         a.set_editor_property('compression_settings', u.TextureCompressionSettings.TC_MASKS)
                         EAL.save_loaded_asset(a)
@@ -87,6 +99,11 @@ def material(name, d, T):
             if d.get('alpha'):
                 m.set_editor_property('blend_mode', u.BlendMode.BLEND_MASKED); m.set_editor_property('two_sided', True)
                 P(s, 'A', MP.MP_OPACITY_MASK)
+    if d.get('normal') and d['normal'] in T:
+        q = E(u.MaterialExpressionTextureSample, -350, 800); q.set_editor_property('texture', T[d['normal']])
+        q.set_editor_property('sampler_type', u.MaterialSamplerType.SAMPLERTYPE_NORMAL); P(q, 'RGB', MP.MP_NORMAL)
+    if d.get('coat'):   # rain film: the Blender clear coat becomes lower roughness here
+        wet = E(u.MaterialExpressionMultiply, -200, 500); C(rough, '', wet, 'A'); C(num(1 - .6 * d['coat'], -350, 700), '', wet, 'B'); rough = wet
     P(col, '', MP.MP_BASE_COLOR); P(rough, '', MP.MP_ROUGHNESS)
     if metal: P(metal, '', MP.MP_METALLIC)
     if name.startswith('ban') or name in ('redhair', 'feather', 'tile'): m.set_editor_property('two_sided', True)
@@ -173,10 +190,20 @@ def main():
         for n in D['characters']:
             a = ACT.spawn_actor_from_object(SK[n], Z, R0); a.set_actor_label(n); acts[n] = a
         for l in D['lights']:
+            if l['name'].endswith('_ground'): continue   # Blender-only copies, would light the scene twice
             if l['type'] == 'POINT':
                 a = ACT.spawn_actor_from_class(u.PointLight, u.Vector(*l['loc']), R0); c = a.point_light_component
                 c.set_editor_property('intensity_units', u.LightUnits.LUMENS); c.set_editor_property('source_radius', 45.0); c.set_editor_property('attenuation_radius', 3000.0)
                 c.set_intensity(l['watts'] * 70); c.set_light_color(u.LinearColor(*l['color'], 1)); c.set_editor_property('volumetric_scattering_intensity', 2.5); c.set_mobility(u.ComponentMobility.MOVABLE); a.set_actor_label(l['name'])
+            else:
+                a = ACT.spawn_actor_from_class(u.RectLight, u.Vector(*l['loc']), u.Rotator(*l['rot_rpy'])); c = a.rect_light_component
+                c.set_editor_property('intensity_units', u.LightUnits.LUMENS); c.set_editor_property('source_width', l['size'] * 100.0); c.set_editor_property('source_height', l['size'] * 100.0); c.set_editor_property('attenuation_radius', 6000.0)
+                c.set_intensity(l['watts'] * 70); c.set_light_color(u.LinearColor(*l['color'], 1)); c.set_mobility(u.ComponentMobility.MOVABLE); a.set_actor_label(l['name'])
+        # markers to swap for Niagara systems; the label says which frame they fire on
+        mk = [('FX_Fire_%d' % i, p) for i, p in enumerate(D['fires'])] + [('FX_Rain', [0, -900, 700])]
+        mk += [('FX_%s_f%d' % (k, round(f)), [p[0] * 100, -p[1] * 100, p[2] * 100]) for k in ('sparks', 'blood') for f, p in D[k]]
+        for n, p in mk:
+            a = ACT.spawn_actor_from_class(u.TargetPoint, u.Vector(*p), R0); a.set_actor_label(n); a.set_folder_path('FX_Placeholders')
         s = ACT.spawn_actor_from_class(u.DirectionalLight, u.Vector(0, 0, 3000), u.Rotator(0, -38, 90)); s.set_actor_label('ColdSky')
         s.light_component.set_intensity(3.0); s.light_component.set_light_color(u.LinearColor(.62, .76, 1, 1)); s.light_component.set_mobility(u.ComponentMobility.MOVABLE)
         ACT.spawn_actor_from_class(u.SkyAtmosphere, Z, R0)

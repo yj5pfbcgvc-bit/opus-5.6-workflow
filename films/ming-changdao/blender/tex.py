@@ -22,7 +22,9 @@ if __name__=='__main__':
     r=np.hypot(u,v)/.13;dome=np.sqrt(np.clip(1-r*r,0,1));mask=(r<1)*1.
     w=.5+.5*np.sin(x*2*np.pi*170)*np.sin(y*2*np.pi*170);f=fbm(seed=1)
     pl=np.exp(-((np.abs((y*2)%1-.5)-.5)/.02)**2)
-    save('studs.png',gf(mask,.8),.35+.06*w+.12*f-.12*pl+.5*dome,f)
+    sx=(x*4)%1;seam=np.exp(-((np.abs(sx-.5)-.5)/.016)**2);dash=(np.sin(y*2*np.pi*64)>-.2)*np.exp(-((sx-.055)/.010)**2)
+    f3=fbm(seed=31,b=12);worn=np.clip((f3-.58)*5,0,1)
+    save('studs.png',gf(mask,.8)*(1-.5*np.clip((fbm(seed=32,b=10)-.55)*6,0,1)),.38+.08*w+.16*f-.16*pl-.22*seam+.10*gf(dash,1)+.42*dome-.08*worn,worn)
     # laminated arm guard / lamellar : overlapping rows
     s=(y*8)%1; row=np.floor(y*8); lace=np.exp(-(((x*10+.5*(row%2))%1-.5)/.06)**2)*np.exp(-((s-.5)/.18)**2)
     h=.25+.5*s; h[s<.05]=.1
@@ -35,7 +37,9 @@ if __name__=='__main__':
     save('weave.png',0*x,.4+.25*w+.35*fbm(seed=5,b=3),fbm(seed=6))
     # rattan shield, concentric
     th=np.arctan2(y-.5,x-.5);R=np.hypot(x-.5,y-.5)
-    save('rattan.png',0*x,.5+.35*np.sin(R*2*np.pi*34)*np.sign(np.sin(th*36+np.pi*np.floor(R*34))),fbm(seed=8))
+    q=R*44+th/(2*np.pi);i_=np.floor(q);fr=q-i_-.5;n_=np.maximum(6,np.round(2*np.pi*(i_+.5)*.42));wrap=np.abs(np.sin(n_*th/2+i_*np.pi/2))
+    coil=np.sqrt(np.clip(1-(fr/.5)**2,0,1));rib=np.exp(-((np.abs((th/(2*np.pi)*12)%1-.5)-.5)/.035)**2)
+    save('rattan.png',0*x,(.15+.62*coil*(.72+.28*wrap**.4)+.16*rib)*(.8+.3*fbm(seed=8)),fbm(seed=8))
     # wood planks & plaster
     g=fbm(seed=9);st=fbm(seed=10,b=2);wood=np.sin((x*22+st*3+g*.6)*2*np.pi)*.5+.5
     grain=np.array(Image.fromarray((fbm(seed=11,b=16)*255).astype(np.uint8)).resize((N,N*12)).crop((0,0,N,N)))/255.

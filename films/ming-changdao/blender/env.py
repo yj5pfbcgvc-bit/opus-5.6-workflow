@@ -11,6 +11,12 @@ def box(V,F,c,s,R=None):
                 p=np.array([x,y,z])*np.array(s)/2
                 V.append(c+(R@p if R is not None else p))
     F+=[(k,k+2,k+3,k+1),(k+4,k+5,k+7,k+6),(k,k+1,k+5,k+4),(k+2,k+6,k+7,k+3),(k,k+4,k+6,k+2),(k+1,k+3,k+7,k+5)]
+def rock(V,F,c,s,R):
+    from scipy.spatial import ConvexHull
+    p=rng.normal(size=(15,3));p/=np.linalg.norm(p,axis=1,keepdims=True);p*=rng.uniform(.32,.56,(15,1));p=p*np.array([1,rng.uniform(.6,1),rng.uniform(.45,.8)])*s@R.T;h=ConvexHull(p);k=len(V);V+=[np.array(c)+q for q in p]
+    ce=p.mean(0)
+    for a,b,d in h.simplices:
+        n=np.cross(p[b]-p[a],p[d]-p[a]);F.append((k+a,k+b,k+d) if n@(p[a]-ce)>0 else (k+a,k+d,k+b))
 def height(x,y):
     H=height.h;n=H.shape[0];u=((x/16)%1)*n;v=((y/16)%1)*n
     h=H[v.astype(int)%n,u.astype(int)%n]
@@ -21,12 +27,30 @@ def ground():
     X_,Y=np.meshgrid(xs,ys);Z=height(X_,Y);n=len(xs);V=np.stack([X_,Y,Z],-1).reshape(-1,3);i=np.arange(len(V)).reshape(X_.shape)
     F=np.stack([i[:-1,:-1],i[:-1,1:],i[1:,1:],i[1:,:-1]],-1).reshape(-1,4)
     m=M('mud',(.62,.50,.40),(.30,.23,.18),rough=(.22,.75),bump=1.,uv='obj',ns=2.2,pic='/home/user/work/tex/muddy_ground.jpg',ts=1.3,grime=0,dist=.02,wet=.35)
+    # wet rim: darker and smoother towards the water line
+    n=m.node_tree.nodes;L=m.node_tree.links.new;b=n['Principled BSDF'];geo=n.new('ShaderNodeNewGeometry');sp=n.new('ShaderNodeSeparateXYZ');L(geo.outputs['Position'],sp.inputs[0]);mr=n.new('ShaderNodeMapRange');mr.inputs[1].default_value=-.03;mr.inputs[2].default_value=.045;mr.inputs[3].default_value=1;mr.inputs[4].default_value=0;L(sp.outputs[2],mr.inputs[0])
+    c=b.inputs['Base Color'].links[0].from_socket;r=b.inputs['Roughness'].links[0].from_socket
+    x=n.new('ShaderNodeMix');x.data_type='RGBA';x.blend_type='MULTIPLY';L(mr.outputs[0],x.inputs[0]);L(c,x.inputs[6]);x.inputs[7].default_value=(.30,.27,.25,1);L(x.outputs[2],b.inputs['Base Color'])
+    y=n.new('ShaderNodeMix');L(mr.outputs[0],y.inputs[0]);L(r,y.inputs[2]);y.inputs[3].default_value=.16;L(y.outputs[0],b.inputs['Roughness']);b.inputs['Coat Weight'].default_value=.18
     mesh('ground',V,F,m,rest=False)
     w=bpy.data.materials.new('water');w.use_nodes=True;b=w.node_tree.nodes['Principled BSDF'];b.inputs['Base Color'].default_value=(.018,.014,.010,1);b.inputs['Roughness'].default_value=.04;b.inputs['Specular IOR Level'].default_value=.6
     n=w.node_tree.nodes;N=n.new('ShaderNodeTexNoise');N.noise_dimensions='4D';N.inputs['Scale'].default_value=16;N.inputs['Detail'].default_value=3
     tc=n.new('ShaderNodeTexCoord');w.node_tree.links.new(tc.outputs['Object'],N.inputs['Vector'])
     d=N.inputs['W'].driver_add('default_value').driver;d.expression='frame*0.09'
-    bp=n.new('ShaderNodeBump');bp.inputs['Strength'].default_value=.25;bp.inputs['Distance'].default_value=.01;w.node_tree.links.new(N.outputs['Fac'],bp.inputs['Height']);w.node_tree.links.new(bp.outputs[0],b.inputs['Normal'])
+    L=w.node_tree.links.new
+    def mth(op,a,b=None,c=None):
+        q=n.new('ShaderNodeMath');q.operation=op
+        for i,v in enumerate((a,b,c)):
+            if v is None:continue
+            if isinstance(v,(int,float)):q.inputs[i].default_value=v
+            else:L(v,q.inputs[i])
+        return q.outputs[0]
+    hs=mth('MULTIPLY',N.outputs['Fac'],.5)
+    for sc,sh in((5.5,.0),(8.,.37)):  # rain rings
+        vo=n.new('ShaderNodeTexVoronoi');vo.voronoi_dimensions='2D';vo.inputs['Scale'].default_value=sc;L(tc.outputs['Object'],vo.inputs['Vector']);sc_=n.new('ShaderNodeSeparateColor');L(vo.outputs['Color'],sc_.inputs[0])
+        fr=n.new('ShaderNodeValue');fr.outputs[0].driver_add('default_value').driver.expression=f'frame*0.075+{sh}'
+        t=mth('FRACT',mth('ADD',sc_.outputs[0],fr.outputs[0]));dd=mth('SUBTRACT',vo.outputs['Distance'],mth('MULTIPLY',t,.42));g=mth('EXPONENT',mth('MULTIPLY',mth('MULTIPLY',dd,dd),-900.));hs=mth('ADD',hs,mth('MULTIPLY',g,mth('MULTIPLY',mth('SUBTRACT',1.,t),.9)))
+    bp=n.new('ShaderNodeBump');bp.inputs['Strength'].default_value=.45;bp.inputs['Distance'].default_value=.008;L(hs,bp.inputs['Height']);w.node_tree.links.new(bp.outputs[0],b.inputs['Normal'])
     mesh('puddles',[(-30,-6,-.028),(30,-6,-.028),(30,70,-.028),(-30,70,-.028)],[(0,1,2,3)],w,False,False)
 def roof(name,cx,cy,w,d,z,h,mat,axis='y',hip=0.):
     """tiled pitched roof with upturned eaves; ridge along `axis`"""
@@ -135,6 +159,17 @@ def build():
         for k,u in enumerate(np.linspace(-1.2,1.2,9)):
             q=1 if k%2 else -1;S.append((r(u,-.75*q,-.05),r(u,.72*q,1.22),.035))
         logs(f'horse{i}',S,wood)
+    # charred beams under every fire, embers in the cracks
+    ch_=M('char',(.022,.018,.016),(.008,.007,.007),rough=(.55,.9),uv='obj',ns=5,bump=1.,grime=0,dist=.02);n=ch_.node_tree.nodes;L=ch_.node_tree.links.new;b=n['Principled BSDF']
+    tc=n.new('ShaderNodeTexCoord');nz=n.new('ShaderNodeTexNoise');nz.inputs['Scale'].default_value=7;nz.inputs['Detail'].default_value=5;L(tc.outputs['Object'],nz.inputs['Vector'])
+    mr=n.new('ShaderNodeMapRange');mr.inputs[1].default_value=.56;mr.inputs[2].default_value=.68;mr.inputs[4].default_value=7.;L(nz.outputs['Fac'],mr.inputs[0]);b.inputs['Emission Color'].default_value=(1,.17,.025,1);L(mr.outputs[0],b.inputs['Emission Strength'])
+    rf=np.random.default_rng(8)
+    for i,(x,y,wd) in enumerate(((-3.45,13.7,1.1),(-3.0,14.3,.8),(3.9,18.3,1.5),(3.1,18.7,.9),(-3.2,32,3.2))):
+        z0=float(height(np.array(x),np.array(y)));S=[];k_=wd/1.1
+        for q in range(13 if wd<2 else 20):
+            a=rf.uniform(-.5,.5)+(np.pi if q%2 else 0);l=rf.uniform(.5,1.05)*min(k_,1.9);c=np.array([x+rf.normal(0,.36*wd),y+rf.normal(0,.2)]);dx,dy=np.cos(a)*l*.5,np.sin(a)*l*.5;zc=z0+rf.uniform(.03,.30)*min(k_,1.8);tl=rf.uniform(-.1,.34)*min(k_,1.8)
+            S.append(((c[0]-dx,c[1]-dy,zc),(c[0]+dx,c[1]+dy,zc+tl),rf.uniform(.035,.085)*min(k_,1.7)))
+        logs(f'burn{i}',S,ch_)
     # arrows and broken shafts stuck in the mud
     S=[]
     for _ in range(46):
@@ -151,8 +186,8 @@ def build():
     # rubble, planks
     V=[];F=[]
     for _ in range(170):
-        x=rng.choice([-1,1])*rng.uniform(1.6,4.6);y=rng.uniform(0,26);s=rng.uniform(.04,.2);q=np.linalg.qr(rng.normal(size=(3,3)))[0];box(V,F,(x,y,float(height(np.array(x),np.array(y)))+s*.15),(s,s*rng.uniform(.5,1),s*rng.uniform(.3,.8)),q)
-    o=mesh('rubble',V,F,stone,False);bv=o.modifiers.new('b','BEVEL');bv.width=.012;bv.segments=2
+        x=rng.choice([-1,1])*rng.uniform(1.6,4.6);y=rng.uniform(0,26);s=rng.uniform(.04,.2);q=np.linalg.qr(rng.normal(size=(3,3)))[0];rock(V,F,(x,y,float(height(np.array(x),np.array(y)))+s*.12),s*1.15,q)
+    o=mesh('rubble',V,F,stone,False);bv=o.modifiers.new('b','BEVEL');bv.width=.006;bv.segments=1
     V=[];F=[]
     for _ in range(34):
         x=rng.choice([-1,1])*rng.uniform(1.8,4.4);y=rng.uniform(1,22);a=rng.uniform(0,3.1);q=np.array([[np.cos(a),-np.sin(a),0],[np.sin(a),np.cos(a),0],[0,0,1.]]);t=rng.normal(0,.1);q=q@np.array([[1,0,0],[0,np.cos(t),-np.sin(t)],[0,np.sin(t),np.cos(t)]]);box(V,F,(x,y,.07),(rng.uniform(.08,.2),rng.uniform(.6,2.2),.035),q)
@@ -177,7 +212,7 @@ def build():
     bg=n['Background'];g=n.new('ShaderNodeTexGradient');tc=n.new('ShaderNodeTexCoord');sp=n.new('ShaderNodeSeparateXYZ');L(tc.outputs['Generated'],sp.inputs[0]);r=n.new('ShaderNodeValToRGB');mm=n.new('ShaderNodeMapRange');mm.inputs[1].default_value=-.2;mm.inputs[2].default_value=1;L(sp.outputs[2],mm.inputs[0]);L(mm.outputs[0],r.inputs[0])
     r.color_ramp.elements[0].color=(.02,.02,.022,1);r.color_ramp.elements[1].color=(.42,.52,.66,1);q=r.color_ramp.elements.new(.18);q.color=(.34,.38,.44,1)
     nz=n.new('ShaderNodeTexNoise');nz.inputs['Scale'].default_value=2.2;nz.inputs['Detail'].default_value=5;L(tc.outputs['Generated'],nz.inputs['Vector']);mx=n.new('ShaderNodeMix');mx.data_type='RGBA';mx.blend_type='MULTIPLY';mx.inputs[0].default_value=.9;L(r.outputs[0],mx.inputs[6]);c2=n.new('ShaderNodeValToRGB');c2.color_ramp.elements[0].position=.3;c2.color_ramp.elements[0].color=(.35,.35,.36,1);c2.color_ramp.elements[1].position=.7;c2.color_ramp.elements[1].color=(1.6,1.6,1.6,1);L(nz.outputs['Fac'],c2.inputs[0]);L(c2.outputs[0],mx.inputs[7]);L(mx.outputs[2],bg.inputs[0]);bg.inputs[1].default_value=.55
-    light('fireL',(-3.9,14.2,1.6),520,(1,.42,.12),.7,flick=.35);light('fireR',(4.2,18.5,2.0),900,(1,.40,.11),.9,flick=.35);light('fireFar',(-3,33,3),2600,(1,.42,.13),1.5,flick=.25)
+    light('fireL',(-3.5,13.6,2.1),330,(1,.42,.12),1.1,flick=.35);light('fireR',(3.9,18.2,2.3),620,(1,.40,.11),.9,flick=.35);light('fireFar',(-3,33,3),2600,(1,.42,.13),1.5,flick=.25)
     light('fireNearR',(4.0,3.4,2.2),70,(1,.45,.16),.5,flick=.4)
     light('fill',(.5,-3.5,3.2),330,(.70,.80,1),typ='AREA',rot=(1.3,0,0),size=4)
-    light('sky',(0,24,16),4200,(.62,.76,1),typ='AREA',rot=(-.75,0,0),size=12)
+    light('sky',(0,24,16),4200,(.62,.76,1),typ='AREA',rot=(-.75,0,0),size=12).visible_glossy=False

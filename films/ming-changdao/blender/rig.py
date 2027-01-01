@@ -52,8 +52,8 @@ class Body:
         D['pelvis']=root@T(pel[0])@at(h['pelvis'],pel[1])
         from scipy.spatial.transform import Rotation as Ro
         f=lambda r,k:Ro.from_rotvec(Ro.from_matrix(r).as_rotvec()*k).as_matrix()
-        s3=f(spine,1/3)
-        D['spine_01']=D['pelvis']@at(h['spine_01'],s3);D['spine_02']=D['spine_01']@at(h['spine_02'],s3);D['spine_03']=D['spine_02']@at(h['spine_03'],s3)
+        L3=spine if isinstance(spine,(list,tuple)) else [f(spine,1/3)]*3
+        D['spine_01']=D['pelvis']@at(h['spine_01'],L3[0]);D['spine_02']=D['spine_01']@at(h['spine_02'],L3[1]);D['spine_03']=D['spine_02']@at(h['spine_03'],L3[2])
         hh=f(head,.5);D['neck_01']=D['spine_03']@at(h['neck_01'],hh);D['head']=D['neck_01']@at(h['head'],hh)
         for q in 'lr':
             S='_'+q
@@ -77,6 +77,15 @@ class Body:
                 D[b]=D[p]@at(h[b],r);p=b
             A=ap(D['pelvis'],h['thigh'+S]);n=['thigh'+S,'calf'+S,'foot'+S];F=feet[q](D) if callable(feet[q]) else feet[q];C=ap(F,h['foot'+S])
             D[n[0]],D[n[1]],_=s.ik(n,np.array([0,-1.,0]),A,C,knee[q]);D[n[2]]=F;D['ball'+S]=F
+        from scipy.spatial.transform import Rotation as Ro
+        for q in 'lr':
+            b='skirt_'+q
+            if b in s.B:
+                rel=D['pelvis'][:3,:3].T@D['thigh_'+q][:3,:3];g=Ro.from_matrix(rel).as_rotvec()*.62
+                pv=s.__dict__.setdefault('sk',{}).get(q);vel=s.__dict__.setdefault('sv',{}).get(q,np.zeros(3))
+                if pv is None:pv=g
+                vel=vel*.62+(g-pv)*.20;pv=pv+vel;s.sk[q]=pv;s.sv[q]=vel
+                D[b]=D['pelvis']@at(h[b],Ro.from_rotvec(pv).as_matrix())
         return D
     def key(s,D):
         P={b:D[b]@s.B[b] for b in s.order}

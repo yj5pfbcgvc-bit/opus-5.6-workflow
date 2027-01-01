@@ -105,7 +105,7 @@ def shift(o,d,s=1.):
     from mathutils import Matrix
     o.data.transform(Matrix.Translation(d)@Matrix.Scale(s,4));return o
 # ---------------------------------------------------------------- weapons
-def steel(name='steel',r=(.16,.34)): return M(name,(.60,.60,.61),(.42,.42,.43),rough=r,metal=1.,bump=.12,grime=.12,ns=30,dist=.0006,wet=.3)
+def steel(name='steel',r=(.24,.36)): return M(name,(.56,.56,.57),(.50,.50,.51),rough=r,metal=1.,bump=0.,grime=0,ns=9,dist=.0003)
 def sabre(name,L=1.0,handle=.36,curve=.055,width=.034,two=True,tassel=None):
     """Ming long sabre / waist sabre. origin = front hand, +z tip, +y edge"""
     n=44;R=[]
@@ -167,6 +167,20 @@ def shield(name):
         v=V[l.vertex_index];uv.data[l.index].uv=(v[0]+.42,v[2]+.42)
     s=o.modifiers.new('s','SOLIDIFY');s.thickness=.014;return o
 # ---------------------------------------------------------------- soldier
+def skin_detail(m):
+    """finger creases, nails and dirt"""
+    t=m.node_tree;n=t.nodes;L=t.links.new;b=n['Principled BSDF'];A=next(x for x in n if x.type=='ATTRIBUTE')
+    def tex(f):
+        I=n.new('ShaderNodeTexImage');I.image=img(human.D+'textures/'+f);U=n.new('ShaderNodeUVMap');U.uv_map='UVMap';L(U.outputs[0],I.inputs[0]);return I
+    V=n.new('ShaderNodeTexVoronoi');V.feature='DISTANCE_TO_EDGE';V.inputs['Scale'].default_value=420;L(A.outputs['Vector'],V.inputs['Vector'])
+    W=n.new('ShaderNodeTexNoise');W.inputs['Scale'].default_value=130;W.inputs['Detail'].default_value=5;L(A.outputs['Vector'],W.inputs['Vector'])
+    a=n.new('ShaderNodeMath');a.operation='MULTIPLY_ADD';L(V.outputs['Distance'],a.inputs[0]);a.inputs[1].default_value=1.3;L(W.outputs['Fac'],a.inputs[2])
+    bp=n.new('ShaderNodeBump');bp.inputs['Strength'].default_value=.30;bp.inputs['Distance'].default_value=.0007;L(a.outputs[0],bp.inputs['Height'])
+    old=b.inputs['Normal'].links[0].from_node;L(old.outputs[0],bp.inputs['Normal']);L(bp.outputs[0],b.inputs['Normal'])
+    c=b.inputs['Base Color'].links[0].from_socket
+    d=n.new('ShaderNodeMapRange');d.inputs[1].default_value=.38;d.inputs[2].default_value=.60;d.inputs[3].default_value=.34;d.inputs[4].default_value=0;L(W.outputs['Fac'],d.inputs[0])
+    x=n.new('ShaderNodeMix');x.data_type='RGBA';L(d.outputs[0],x.inputs[0]);L(c,x.inputs[6]);x.inputs[7].default_value=(.085,.045,.028,1)
+    N=tex('mpfb_fingernails.jpg');y=n.new('ShaderNodeMix');y.data_type='RGBA';L(N.outputs[0],y.inputs[0]);L(x.outputs[2],y.inputs[6]);y.inputs[7].default_value=(.42,.27,.20,1);L(y.outputs[2],b.inputs['Base Color'])
 def soldier(name,coat=(.17,.025,.018),helmet='li',face=True,maxw=0.,old=0.,only_arms=False,stud=(.50,.38,.18)):
     P=shape(old=old,maxw=maxw);A=armature(name,P);B=human;O=[]
     J=human.joints(P);W={}
@@ -178,13 +192,16 @@ def soldier(name,coat=(.17,.025,.018),helmet='li',face=True,maxw=0.,old=0.,only_
     lo=wt('lowerarm_l','lowerarm_r');up=wt('upperarm_l','upperarm_r');fing=[b for b in B.WTS if b[:4] in('hand','inde','midd','ring','pink','thum')];ha=wt(*fing)
     hd=wt('head','neck_01');legs=wt('calf_l','calf_r','foot_l','foot_r','ball_l','ball_r');z=P[:,2]
     c='%s_'%name;ck='%02x%02x%02x'%tuple(int(x*255) for x in coat)
-    skin=M('skin',(.50,.30,.20),(.38,.205,.13),rough=(.38,.6),bump=.25,ns=45,sss=.12,grime=.35,dist=.0012,wet=.15)
+    first=bpy.data.materials.get('skin') is None
+    skin=M('skin',(.50,.30,.20),(.38,.205,.13),rough=(.38,.6),bump=.15,ns=22,sss=.12,grime=.25,dist=.0008,wet=.15)
+    if first:skin_detail(skin)
     cloth=M('under'+ck,tuple(.35*x+.02 for x in coat),tex='weave.png',ts=.12,rough=(.7,.95),bump=.6,dist=.006,wet=.08)
     trou=M('trousers',(.055,.05,.048),(.025,.022,.02),tex='weave.png',ts=.15,rough=(.7,.95),bump=.6,dist=.006)
     lea=M('leather',(.055,.032,.02),(.02,.012,.008),rough=(.35,.6),bump=.5,ns=28,dist=.002,wet=.2)
     coatm=M('brig'+ck,coat,tex='studs.png',ts=.19,mc=stud,mr=.36,rough=(.75,.95),bump=.8,dist=.006,wet=.04)
     lame=M('lames',(.03,.02,.015),tex='lames.png',ts=.17,mc=(.30,.29,.28),mr=.34,rough=(.6,.8),bump=1.,dist=.008,wet=.15)
     fc=np.array([0,P[:,1][hd>.9].min(),0]);eyez=J['head'][0][2]
+    BTI=sorted({v for f,g_ in zip(B.BASE[2],B.BASE[4]) if g_=='helper-tights' for v in f})
     # hands
     O.append(part(c+'hands',P,['body'],A,0,keep=(ha+lo)>.5 if not only_arms else (ha+lo)>.5,mat=skin,sub=1 if not only_arms else 2))
     # sleeves + arm guards
@@ -192,7 +209,29 @@ def soldier(name,coat=(.17,.025,.018),helmet='li',face=True,maxw=0.,old=0.,only_
     for q in 'lr':
         a,b=J['lowerarm_'+q][0],J['hand_'+q][0];ax=(b-a)/np.linalg.norm(b-a);t=(P-a)@ax/np.linalg.norm(b-a)
         w=wt('lowerarm_'+q)
-        g=part(c+'guard_'+q,P,['helper-tights'],A,lambda p:.021+.0*p[:,0],keep=(w>.45)&(t>.22)&(t<1.02),mat=lame,smooth=5,sub=2,thick=.004);cyl(g,a,b,.05);O.append(g)
+        # laminated arm guard: nine overlapping plates, two straps
+        L=np.linalg.norm(b-a);ht=[i for i,g_ in zip(BTI,[0]*len(BTI)) if w[i]>.3];Q=P[ht];tq=(Q-a)@ax/L
+        xa=np.cross(ax,[0,-1,0]);xa/=np.linalg.norm(xa);ya=np.cross(ax,xa);rad=lambda tt:np.median(np.linalg.norm((Q-a-np.outer(tq*L,ax)),axis=1)[np.argsort(abs(tq-tt))[:26]])
+        gs=np.linspace(.26,.99,10);rr=np.array([rad(x) for x in gs]);rr=np.convolve(np.r_[rr[0],rr,rr[-1]],[.25,.5,.25],'valid');R_=[];nA=40
+        ang=np.linspace(0,2*np.pi,nA,endpoint=False)
+        vp=lambda tt,r_,k:a+ax*tt*L+(xa*np.cos(k)*1.06+ya*np.sin(k)*.94)*r_
+        for i in range(9):
+            r0,r1=np.interp([gs[i],gs[i+1]],gs,rr)+.0115;e0,e1=gs[i],gs[i+1]
+            for tt,r_ in((e0,r0-.0025),(e0+.0035,r0+.0020),(e1-.0125,r1+.0052),(e1-.0055,r1+.0058),(e1-.0040,r1-.0025)):R_.append([vp(tt,r_,k) for k in ang])
+        V,F=loft(R_,True,False)
+        pl=M('plate',(.17,.165,.158),(.07,.06,.052),rough=(.50,.74),metal=1.,bump=.45,ns=38,grime=.55,dist=.0012);lip=M('plate_lip',(.42,.41,.39),(.22,.20,.18),rough=(.34,.52),metal=1.,bump=.3,ns=60,grime=.25,dist=.0006);gap=M('plate_gap',(.012,.010,.008),(.006,.005,.004),rough=(.85,.95),bump=0,grime=0)
+        g=mesh(c+'guard_'+q,V,F,pl);g.data.materials.append(lip);g.data.materials.append(gap)
+        g.data.polygons.foreach_set('material_index',[{0:2,1:0,2:1,3:2,4:2}[(n_//nA)%5] for n_ in range(len(F))])
+        sh_=g.data.attributes.new('sharp_edge','BOOLEAN','EDGE');sh_.data.foreach_set('value',[e.vertices[0]//nA==e.vertices[1]//nA for e in g.data.edges])
+        Vr=[];Fr=[]
+        for i in range(9):
+            tt=gs[i]*.45+gs[i+1]*.55;r_=np.interp(tt,gs,rr)+.0115+.0038
+            for k in np.linspace(0,2*np.pi,7,endpoint=False)+.25:
+                o_=vp(tt,r_,k);nn=vp(tt,r_+1,k)-o_;nn/=np.linalg.norm(nn);tx=ax;ty=np.cross(nn,tx);rg=[[o_+nn*h_+(tx*np.cos(w_)+ty*np.sin(w_))*p_ for w_ in np.linspace(0,2*np.pi,8,endpoint=False)] for p_,h_ in((.0030,0),(.0027,.0014),(.0014,.0024))];v_,f_=loft(rg);n0=len(Vr);Vr+=v_;Fr+=[tuple(x+n0 for x in y) for y in f_]
+        rv=mesh(c+'rivet_'+q,Vr,Fr,lip);bone_parent(rv,A,'lowerarm_'+q);O.append(rv)
+        bone_parent(g,A,'lowerarm_'+q);O.append(g)
+        for tt in(.40,.82):
+            r_=np.interp(tt,gs,rr)+.0185;st=[[a+ax*(tt*L+d_)+(xa*np.cos(k)*1.06+ya*np.sin(k)*.94)*(r_+h_) for k in ang] for d_,h_ in((-.008,-.003),(-.0075,.001),(.0075,.001),(.008,-.003))];V,F=loft(st,True,False);g=mesh(c+'strap%d_'%(tt*100)+q,V,F,lea);bone_parent(g,A,'lowerarm_'+q);O.append(g)
     if only_arms:return A,O,P
     if face or helmet:
         O.append(part(c+'head',P,['body'],A,0,keep=(hd>.5),mat=skin,sub=1))
@@ -207,11 +246,17 @@ def soldier(name,coat=(.17,.025,.018),helmet='li',face=True,maxw=0.,old=0.,only_
             O.append(eo)
         # cloth mask over nose and mouth
         nose=P[(hd>.9)][:,2];hb=P[(hd>.9)];fz=np.array(J['head'][0]);eyel=np.mean([P[v,2] for f,g in zip(B.BASE[2],B.BASE[4]) if g=='helper-l-eye' for v in f])
-        ms=part(c+'mask',P,['body'],A,.007,keep=(hd>.6)&(z<eyel-.017)&(z>eyel-.27)&(P[:,1]<J['neck_01'][0][1]+.05),mat=cloth,smooth=4,sub=1);cyl(ms);O.append(ms)
+        ms=part(c+'mask',P,['body'],A,.007,keep=(hd>.6)&(z<eyel-.017)&(z>eyel-.27)&(P[:,1]<J['neck_01'][0][1]+.05),mat=cloth,smooth=4,sub=2,thick=.003);cyl(ms);folds(ms,.0035,26.,2,1.);O.append(ms)
     O.append(part(c+'trousers',P,['helper-tights'],A,.014,keep=(z<1.0)&(ha+lo+up<.2),mat=trou,smooth=3));cyl(O[-1],R=.15)
     O.append(part(c+'boots',P,['helper-tights'],A,.018,keep=(z<.42)&(legs>.5),mat=lea,smooth=2));cyl(O[-1])
     t=part(c+'coat',P,['helper-tights'],A,.034,keep=(z>.86)&(lo<.35),mat=coatm,smooth=7,sub=2,thick=.006);cyl(t,R=.17);folds(t,.007,9.,3,1.);O.append(t)
-    k=part(c+'skirt',P,['helper-skirt'],A,lambda p:.045+.05*np.clip((1.0-p[:,2])/.6,0,1),keep=(z>.36)&(z<1.0),mat=coatm,smooth=4,sub=2,thick=.006);cyl(k,R=.2);folds(k,.022,9.);O.append(k)
+    # open at front and back: each half rides its own trailing bone
+    for q,sg in(('l',1),('r',-1)):
+        k=part(c+'skirt_'+q,P,['helper-skirt'],A,lambda p:.045+.05*np.clip((1.0-p[:,2])/.6,0,1)+.006*(sg>0),keep=(z>.36)&(z<1.0)&(P[:,0]*sg>-.02),mat=coatm,smooth=3,sub=2,thick=.006)
+        cyl(k,R=.2);folds(k,.020,9.,sg);k.vertex_groups.clear();gp=k.vertex_groups.new(name='pelvis');gq=k.vertex_groups.new(name='skirt_'+q)
+        for v in k.data.vertices:
+            u=float(np.clip((.97-v.co.z)/.34,0,1));u=u*u*(3-2*u);gp.add([v.index],1-u,'REPLACE');gq.add([v.index],u,'REPLACE')
+        O.append(k)
     for q,sg in(('l',1),('r',-1)):
         a,b=J['upperarm_'+q][0],J['lowerarm_'+q][0];ax=(b-a)/np.linalg.norm(b-a);tt=(P-a)@ax/np.linalg.norm(b-a)
         g=part(c+'pauldron_'+q,P,['helper-tights'],A,.058,keep=(wt('upperarm_'+q)+wt('clavicle_'+q)>.35)&(tt>-.30)&(tt<.66)&((P-a)[:,2]*.7+(P-a)[:,0]*sg*.7>-.035),mat=lame,smooth=5,sub=2,thick=.007);cyl(g,a,b,.08);O.append(g)

@@ -3,9 +3,12 @@ import bpy
 import numpy as np,json,cv2,OpenEXR,os
 from tex import fbm
 from choreo import IMPACT,END
+import choreo as ch
+from rig import ap
 I=json.load(open('/home/user/work/gen/info.json'));CAM=np.array(I['cam']);LENS=I['lens']
 NO=[fbm(512,7,3,s).astype(np.float32) for s in(40,41)];GR=np.random.default_rng(5).normal(0,1,(4,1100,2000)).astype(np.float32)
 for i in range(4):GR[i]=cv2.GaussianBlur(GR[i],(0,0),.7)*1.5
+FOCUS=ch.Track((1,4.),(50,2.4),(110,2.),(128,1.6),(165,1.5),(200,2.),(230,3.),(262,1.4),(300,2.),(345,4.))
 FIRES=[((-3.9,14.2,1.4),1.),((4.2,18.5,1.8),1.4),((-3,33,3),2.4)]
 def load(p):
     f=OpenEXR.File(p);c={}
@@ -43,6 +46,25 @@ def comp(C,Z,f,seed=0):
         if z>0:
             r=np.hypot(xx-q[0],(yy-q[1])*1.15)/s;fog+=np.array([1.,.40,.13],np.float32)*(a*fl*.55*(.20*np.exp(-(r/.16)**2)+.13*np.exp(-r/.22)))[...,None]*(.5+n[...,None])
     X=C*(1-k[...,None])+fog*k[...,None]
+    fd=float(FOCUS(f)[0]);FL=np.zeros((h,w,3),np.float32);FA=np.zeros((h,w),np.float32)
+    smp=lambda a,b,n_:cv2.remap(NO[n_],(a%511).astype(np.float32),(b%511).astype(np.float32),cv2.INTER_LINEAR)
+    for j,(px,py,wd,ht) in enumerate(((-3.45,13.7,1.1,1.7),(-3.0,14.3,.8,1.1),(3.9,18.3,1.5,2.1),(3.1,18.7,.9,1.3),(-3.2,32,3.2,4.2))):
+        q,z=proj(np.array([px,py,(.10,.10,.28,.26,.45)[j]]),f,w,h);z=float(z)
+        if z<1:continue
+        sc_=s/z;x0,x1=int(max(q[0]-wd*sc_*1.5,0)),int(min(q[0]+wd*sc_*1.5,w));y0,y1=int(max(q[1]-ht*sc_*1.5,0)),int(min(q[1]+.25*sc_,h))
+        if x1-x0<4 or y1-y0<4:continue
+        U=(xx[y0:y1,x0:x1]-q[0])/(wd*sc_);V=(q[1]-yy[y0:y1,x0:x1])/(ht*sc_);tt=t*1.15+j*3.7
+        Uw=U+(smp(U*55+j*90,V*60+tt*170,0)-.5)*(.25+.8*np.clip(V,0,1))+(smp(U*190+j*17,V*170+tt*330,1)-.5)*.22+(smp(U*420+j*29,V*330+tt*470,0)-.5)*.13*np.clip(V*2,0,1)
+        top=.25+1.05*smp(Uw*120+j*61+tt*16,0*V+j*40+tt*60,1)**1.5+.55*(smp(Uw*330+j*13,0*V+tt*130,0)-.25)      # tongues of uneven height
+        edge=np.clip(1-np.abs(Uw)**2.2*1.1,0,1);tear=smp(Uw*210+j*50,V*120+tt*360,0)
+        I_=np.clip((top*edge-np.clip(V,0,2))*4.2,0,1)*np.clip(.22+2.1*(tear-.28)+.5*np.clip(.35-V,0,1),0,1)*np.clip((V+.06-.20*smp(U*260+j*33,0*V+tt*45,0)-.10*(1-Uw*Uw).clip(0,1)*smp(U*90+j*71,0*V+tt*20,1))*4.5+.35,0,1);I_=I_*I_*(3-2*I_)
+        vis=cv2.GaussianBlur((d[y0:y1,x0:x1]>z-.3).astype(np.float32),(0,0),1.5*w/1280);I_=I_*vis
+        col=np.stack([np.clip(I_*2.2,0,1)*1.9,np.clip(I_*1.5-.12,0,1)**1.25*.98,np.clip(I_*1.3-.5,0,1)**1.5*.42],-1)*np.exp(-z/40)
+        FL[y0:y1,x0:x1]+=col;FA[y0:y1,x0:x1]=np.maximum(FA[y0:y1,x0:x1],np.clip(I_*1.3,0,.75)*np.exp(-z/60))
+    coc=80*abs(1/(fd*1000)-1/15000)/36*w*.5;L4=np.dstack([FL,FA]);L4=cv2.GaussianBlur(L4,(0,0),.35+coc*.8)
+    fa,fb=max(f-1,1),min(f+1,END);mv=(proj(np.array([0,16.,1.]),fb,w,h)[0]-proj(np.array([0,16.,1.]),fa,w,h)[0])/(fb-fa)*.5   # same shutter as the render
+    if np.hypot(*mv)>1.2:L4=np.mean([cv2.warpAffine(L4,np.float32([[1,0,mv[0]*k_],[0,1,mv[1]*k_]]),(w,h)) for k_ in np.linspace(-.5,.5,9)],0)
+    X=X*(1-L4[...,3:])+L4[...,:3]
     # rain
     P=DR+DV*t;c=M[:3,3];P[:,0]=(P[:,0]-c[0]+9)%18-9+c[0];P[:,1]=(P[:,1]-c[1]+1)%16-1+c[1];P[:,2]=P[:,2]%7
     a,za=proj(P,f,w,h);b,zb=proj(P-DV*.020,f,w,h);ok=(za>.35)&(zb>.35)&(a[:,0]>0)&(a[:,0]<w-1)&(a[:,1]>0)&(a[:,1]<h-1);a,b,z=a[ok],b[ok],za[ok]
@@ -52,25 +74,45 @@ def comp(C,Z,f,seed=0):
     # splashes on the ground
     r=np.random.default_rng(f//2);G=np.stack([r.uniform(-4,4,700)+c[0],r.uniform(.8,11,700)+c[1],np.full(700,.0)],-1);a,z=proj(G,f,w,h);ok=(z>.6)&(a[:,0]>2)&(a[:,0]<w-3)&(a[:,1]>2)&(a[:,1]<h-3);a,z=a[ok],z[ok]
     ok=np.abs(d[a[:,1].astype(int),a[:,0].astype(int)]-z)<.35*z**.5;a,z=a[ok],z[ok];hh=.035*s/z*(1.2 if f%2 else .7);sp=lines((h,w),a,a-np.stack([hh*.3,hh],-1),None,np.full(len(z),.5));X+=sp[...,None]*np.array([.12,.13,.14],np.float32)
-    def spray(t0,p,n,vel,spread,life,g,col,sd,th=1,drag=1.,tail=.010):
-        nonlocal X
-        dt=(f-t0)/24
-        if not 0<=dt<life:return
-        r=np.random.default_rng(sd);V=r.normal(0,1,(n,3));V/=np.linalg.norm(V,axis=1,keepdims=True);V=V*spread*r.uniform(.25,1.3,(n,1))+vel;lf=r.uniform(.3,1,n)*life
-        pos=lambda q:np.array(p)+V*(1-np.exp(-drag*q))/drag+np.array([0,0,-.5*g*q*q])
-        a,z=proj(pos(dt+.004),f,w,h);b,z2=proj(pos(max(dt-tail,0)),f,w,h);ok=(z>.15)&(z2>.15)&(dt<lf)&(a[:,0]>0)&(a[:,0]<w-1)&(a[:,1]>0)&(a[:,1]<h-1);a,b,z,l=a[ok],b[ok],z[ok],(1-dt/lf)[ok]
-        if len(a)==0:return
-        vis=z<d[a[:,1].astype(int),a[:,0].astype(int)]+.25;m=lines((h,w),a[vis],b[vis],None,np.clip(l[vis]*1.2,.1,1),th)
-        return m
+    def cloud(pos_fn,lf,dt,tail,w_px,tol=.25):
+        a,z=proj(pos_fn(dt),f,w,h);b,z2=proj(pos_fn(max(dt-tail,0)),f,w,h);ok=(z>.15)&(z2>.15)&(dt<lf)&(a[:,0]>0)&(a[:,0]<w-1)&(a[:,1]>0)&(a[:,1]<h-1)
+        a,b,z,l,wp=a[ok],b[ok],z[ok],(1-dt/lf)[ok],w_px[ok]
+        if len(a)==0:return None
+        vis=z<d[a[:,1].astype(int),a[:,0].astype(int)]+tol;return a[vis],b[vis],z[vis],l[vis],wp[vis]
+    # sparks: a fan along the edge that scrapes, half falling and bouncing off the mud
     for i,(t0,p) in enumerate(I['sparks']):
-        t0=int(np.ceil(t0));m=spray(t0,p,170,np.array([.3,-.3,.9]),3.1,.38,9.8,None,60+i,1,3.,.007)
-        if m is not None:X+=m[...,None]*np.array([4.5,1.9,.55],np.float32)
+        t0=int(np.ceil(t0));dt=(f-t0)/24+.006;r=np.random.default_rng(60+i);W=ch.cam(t0,False)@ch.SW(t0);ax=W[:3,2];n=80
+        if 0<=f-t0<22:
+            sg=np.where(r.random(n)<.72,1,-1)*(1 if i else -1);V=ax*(sg*r.gamma(2.2,1.15,n))[:,None]+r.normal(0,.55,(n,3))+np.array([0,-.5,.7]);lf=r.gamma(2.,.11,n).clip(.06,.85)
+            def ps(q,V=V,p=np.array(p)):
+                e=(1-np.exp(-2.*q))/2.;P_=p+V*e;zz=P_[:,2]-4.9*q*q;P_[:,2]=np.where(zz<.02,.02+np.abs(zz-.02)*.28,zz);return P_
+            c=cloud(ps,lf,dt,.009,np.ones(n))
+            if c and len(c[0]):
+                m=lines((h,w),c[0],c[1],None,np.clip(c[3]**.6*r.uniform(.25,1.2,len(c[3])),.1,1));hot=np.clip(1-dt/.5,0,1);X+=(m+.6*cv2.GaussianBlur(m,(0,0),2.2*w/1280))[...,None]*np.array([4.2,1.1+1.1*hot,.2+.5*hot],np.float32)
         if 0<=f-t0<3:
-            q,z=proj(np.array(p),f,w,h);r=np.hypot(xx-q[0],yy-q[1])/s;X+=(np.exp(-(r/.035)**2)*2.2+.16*np.exp(-r/.14))[...,None]*np.array([1.,.72,.42],np.float32)*[1,.45,.12][f-t0]
-    for i,(t0,p) in enumerate(I['blood']):
-        for tt,nn in((t0,110),(t0+(22 if i==2 else 2),60)):
-            m=spray(tt-1,p,nn//2,np.array([-1.5,-.2,1.]),1.3,.6,9.8,None,80+i+tt,2 if w>900 else 1,1.2,.010) if f>tt else None
-            if m is not None:m=np.clip(cv2.GaussianBlur(m,(0,0),.7),0,.92);X=X*(1-m[...,None])+m[...,None]*np.array([.030,.0025,.002],np.float32)
+            q,z=proj(np.array(p),f,w,h);rr=np.hypot(xx-q[0],yy-q[1])/s;X+=(np.exp(-(rr/.028)**2)*2.+.12*np.exp(-rr/.12))[...,None]*np.array([1.,.72,.42],np.float32)*[1,.4,.1][f-t0]
+    # blood: thrown off the blade in an arc, drops of every size, a little mist
+    for i,(t0,_) in enumerate(I['blood']):
+        for tt,nn in(((t0+1,90),(t0+3,70),(t0+5,45)) if i<2 else ((t0+1,40),(t0+3,26),(t0+5,26),(t0+7,22),(t0+9,18),(t0+12,70),(t0+14,40))):
+            dt=(f-tt)/24+.004
+            if not 0<=f-tt<20:continue
+            r=np.random.default_rng(80+i*10+tt);tip=lambda g:ap(ch.cam(g,False)@ch.SW(g),np.array([0,0,.82]));sw=(tip(tt+1)-tip(tt-1))*12;sp_=np.linalg.norm(sw)+1e-6;sw=sw/sp_*min(sp_,3.2)
+            p=np.array(I['wound']['ABC'[i]][tt-1]);src=p;k_=r.beta(1.2,2.6,nn)[:,None]
+            gentle=i==2 and tt<t0+12;V=sw*k_*(.12 if gentle else .95)+r.normal(0,.13 if gentle else .34,(nn,3))+np.array([0,-.25,.1] if gentle else [0,0,.55]);lf=r.uniform(.3,.8,nn);wd=r.gamma(1.3,1.,nn).clip(.4,5)
+            ps=lambda q:src+V*(1-np.exp(-1.1*q))/1.1+np.array([0,0,-4.9*q*q])
+            c=cloud(ps,lf,dt,.024,wd,.05)
+            if not c or not len(c[0]):continue
+            A_,B_,z,l,wp=c;m=np.zeros((h,w),np.float32);px=(wp*.0022*s/z).clip(.6,4.5*w/1280)
+            for t_ in(1,2,3,5,7):
+                lo={1:0,2:1.5,3:2.5,5:4,7:6}[t_];hi={1:1.5,2:2.5,3:4,5:6,7:99}[t_];q=(px>=lo)&(px<hi)
+                if q.any():m=np.maximum(m,lines((h,w),A_[q],B_[q],None,np.clip(l[q]*1.5,.15,.95),t_))
+            m=np.clip(cv2.GaussianBlur(m,(0,0),.6),0,.94)
+            if f-tt<5:
+                g,z=proj(ps(dt)[:30],f,w,h);ms=np.zeros((h,w),np.float32)
+                for q in g[z>.2]:
+                    if 0<q[0]<w-1 and 0<q[1]<h-1:ms[int(q[1]),int(q[0])]+=1
+                ms=cv2.GaussianBlur(ms,(0,0),11*w/1280)*(11*w/1280)**2*.55*(1-(f-tt)/5);m=np.maximum(m,np.clip(ms,0,.30))
+            X=X*(1-m[...,None])+m[...,None]*np.array([.027,.0022,.0017],np.float32)
     # embers
     r=np.random.default_rng(77);n_=170;E=np.stack([r.uniform(-7,7,n_),r.uniform(3,24,n_),r.uniform(0,6,n_)],-1);E[:,2]=(E[:,2]+t*r.uniform(.3,.9,n_))%6;E[:,0]+=.4*np.sin(t*1.3+E[:,1]*3)-t*.25;E[:,0]=(E[:,0]+7)%14-7
     a,z=proj(E,f,w,h);ok=(z>.8)&(a[:,0]>1)&(a[:,0]<w-2)&(a[:,1]>1)&(a[:,1]<h-2);a,z=a[ok],z[ok];vis=z<d[a[:,1].astype(int),a[:,0].astype(int)];a,z=a[vis],z[vis];m=lines((h,w),a,a+[1.4,-1.1],None,np.clip(2.2/z,.1,.9));X+=m[...,None]*np.array([2.6,.85,.2],np.float32)
@@ -93,5 +135,5 @@ if __name__=='__main__':
         if os.path.exists(f'{dst}/{f:04d}.png'):continue
         C,Z=load(f'{src}/{f:04d}.exr')
         if len(sys.argv)>4:
-            sz=(1280,720);C=np.maximum(cv2.resize(C,sz,interpolation=cv2.INTER_CUBIC),0);C=np.maximum(C+.35*(C-cv2.GaussianBlur(C,(0,0),1.3)),0);Z=cv2.resize(Z,sz,interpolation=cv2.INTER_LINEAR)
+            sz=(1280,720);C=np.maximum(cv2.resize(C,sz,interpolation=cv2.INTER_CUBIC),0);C=np.maximum(C+.15*(C-cv2.GaussianBlur(C,(0,0),1.3)),0);Z=cv2.resize(Z,sz,interpolation=cv2.INTER_LINEAR)
         cv2.imwrite(f'{dst}/{f:04d}.png',comp(C,Z,f)[...,::-1])

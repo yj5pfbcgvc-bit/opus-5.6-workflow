@@ -57,6 +57,8 @@ def armature(name,P):
         if b=='Root': e.head=(0,0,0);e.tail=(0,.2,0);e.roll=0
     for b,d in RIG.items():
         if d['parent']: a.edit_bones[b].parent=a.edit_bones[d['parent']]
+    for q,sg in(('l',1),('r',-1)):
+        e=a.edit_bones.new('skirt_'+q);e.head=J['thigh_'+q][0];e.tail=e.head+Vector((sg*.03,0,-.45));e.parent=a.edit_bones['pelvis']
     bpy.ops.object.mode_set(mode='OBJECT')
     return o
 def part(name,P,groups,arm,offset=0.,keep=None,mat=None,sub=1,smooth=0,thick=0,pos=None):

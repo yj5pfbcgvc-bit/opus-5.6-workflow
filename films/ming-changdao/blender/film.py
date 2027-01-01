@@ -1,7 +1,7 @@
 import sys;sys.path.insert(0,'/home/user/work/src')
 import bpy,numpy as np,assets as a,env,choreo as ch,json
 from rig import *
-from mathutils import Matrix
+from mathutils import Matrix,Vector
 def setm(o,m):o.matrix_world=Matrix(m.tolist())
 def clone(n,arm,obs):
     A=arm.copy();A.data=arm.data;A.name=n;A.animation_data_clear();bpy.context.scene.collection.objects.link(A)
@@ -22,11 +22,11 @@ def build(static_only=False):
     bpy.ops.wm.read_factory_settings(use_empty=True);S=bpy.context.scene;S.render.fps=24;S.frame_start=1;S.frame_end=ch.END
     a.M('timber',(.13,.085,.055),(.04,.026,.018),tex='wood.png',ts=1.2,uv='obj',rough=(.6,.9),bump=.9,grime=.6,dist=.008,wet=.1)
     env.build()
-    Fr=range(1,ch.END+1);info={'sparks':[],'blood':[]}
+    Fr=range(1,ch.END+1);info={'sparks':[],'blood':[],'wound':{},'wound_rest':{'A':[.13,-.16,1.43],'B':[.13,-.25,1.20],'C':[.10,-.24,1.36]}}
     cu=[ch.cam(f,False) for f in Fr];cs=[ch.cam(f) for f in Fr]
     PW=[cu[i]@ch.SW(f) for i,f in enumerate(Fr)]
     for i,f in enumerate(Fr):  # strain while the blades are locked
-        if 135<=f<=162:PW[i]=PW[i]@T(np.array([np.sin(f*2.3),np.sin(f*3.1),np.cos(f*1.9)])*.0035)
+        if 135<=f<=147:PW[i]=PW[i]@T(np.array([np.sin(f*2.3),np.sin(f*3.1),np.cos(f*1.9)])*.0035)
     en={'A':ch.A,'B':ch.B,'C':ch.C};kind={'A':'spear','B':'sabre','C':'sabre'};EW={}
     for k,e in en.items():EW[k]=[T(e.pos(f))@e.W(f) for f in Fr]
     for f,k,w in((61.5,'A',5.),(134,'B',0)):
@@ -34,24 +34,24 @@ def build(static_only=False):
         print('contact',f,k,'gap %.3f'%d,'blade %.2f enemy %.2f'%(s,t),'at',x.round(2),off.round(3));info['sparks'].append([f,x.tolist()])
         for j,g in enumerate(Fr):
             if k=='A':c=np.exp(-((g-f)/7.)**2)
-            else:c=np.clip((g-124)/10,0,1)*np.clip((170-g)/8,0,1);c=c*c*(3-2*c)
+            else:c=np.clip((g-124)/10,0,1)*np.clip((155-g)/6,0,1);c=c*c*(3-2*c)
             oo=off
-            if k=='B' and f<=g<=162:
+            if k=='B' and f<=g<=149:
                 _,x2,y2,_,_=closest(*blade_seg(PW[j],'s'),*blade_seg(EW[k][j],kind[k]));oo=x2-y2
             EW[k][j]=T(oo*c)@EW[k][j]
     for f,k,h in ch.HITS:
-        i=f-1;p=en[k].pos(f)+[0,0,h];b=blade_seg(PW[i],'s');d,x,y,s,t=closest(*b,p-[0,0,.25],p+[0,0,.25]);print('hit',f,k,'dist to torso axis %.3f'%d,'blade %.2f'%s,'tip',b[1].round(2),'body',p.round(2));info['blood'].append([f,(p*.6+x*.4+np.array([0,-.12,0])).tolist()])
+        i=f-1;p=en[k].pos(f)+[0,0,h];b=blade_seg(PW[i],'s');d,x,y,s,t=closest(*b,p-[0,0,.2],p+[0,0,.2]);print('hit',f,k,'dist to torso axis %.3f'%d,'blade %.2f'%s,'tip',b[1].round(2),'body',p.round(2));info['blood'].append([f,(p*.6+x*.4+np.array([0,-.12,0])).tolist()])
     # player
     red=(.24,.03,.02)
     pa,po,_=a.soldier('Player',coat=red,only_arms=True);pb=Body(pa)
-    psw=a.sabre('PlayerSabre');bake_obj(psw,PW)
+    psw=a.sabre('PlayerSabre',handle=.50);bake_obj(psw,PW)
     ey=np.array([0,-.10,1.60])
     for i,f in enumerate(Fr):
         m=cu[i];yaw=np.arctan2(-m[0,1],m[1,1]);g=np.linalg.inv(m)@PW[i];reach=max(0,g[1,3]-.40)
         R=R4(rot((0,0,1),yaw+np.pi)@eul(-np.degrees(np.arcsin(m[2,1]))*.5,0,0))
         root=T(m[:3,3])@R@T(np.array([0,.09-reach*.8,-.05]))@T(-ey);I=np.eye(4)
         rgt=m[:3,0];up=np.array([0,0,1.]);
-        D=pb.solve(root,(np.zeros(3),np.eye(3)),np.eye(3),np.eye(3),{},{'r':pb.hand('r',PW[i],0,.75),'l':pb.hand('l',PW[i],-.20,.75)},{'l':-rgt*.75-up,'r':rgt*.75-up},{'l':root,'r':root},{'l':m[:3,1],'r':m[:3,1]})
+        D=pb.solve(root,(np.zeros(3),np.eye(3)),np.eye(3),np.eye(3),{},{'r':pb.hand('r',PW[i],0,.75),'l':pb.hand('l',PW[i],-.31,.75)},{'l':-rgt*.75-up,'r':rgt*.75-up},{'l':root,'r':root},{'l':m[:3,1],'r':m[:3,1]})
         pb.key(D)
     pb.bake(1)
     # enemies
@@ -71,29 +71,53 @@ def build(static_only=False):
                     if c[2]<.085:X=T([0,0,(.085-c[2])*lf])@X
                     return X
                 feet[q]=fk if lf>0 else M
+            t0,sd,hc,h3,h2,hp,hsft,hkn=e.hit;P_=lambda d,**q:ch.pulse(f,t0+d,**q);kn=float(e.kneel(f)[0]);lm=float(e.limp(f)[0])
+            dv=lambda v_,g:tuple(np.array(v_)*g)
+            from scipy.spatial.transform import Rotation as Ro
+            th=Ro.from_rotvec(Ro.from_matrix(eul(*e.spine(f))).as_rotvec()/3).as_matrix()
+            spn=[th@eul(*dv(h2,P_(3))),th@eul(*dv(np.array(h2)*.5+np.array(h3)*.5,P_(2))),th@eul(*dv(h3,P_(1)))]
+            clv={sd:eul(*dv(hc,P_(-1,rise=2.5)))}
+            pe=e.pel(f)+np.array(hsft)*P_(4)+np.array([0,0,-hkn*P_(6,hold=2.,fall=5.)]);rt=eul(*(e.rot(f)+np.array(hp)*P_(5)))
+            if kn>0:
+                for q in 'lr':
+                    s_=1 if q=='l' else -1
+                    def kf(D,q=q,s_=s_,M0=feet[q]):
+                        base=M0(D) if callable(M0) else M0
+                        pc=ap(D['pelvis'],b.h['pelvis']);K=T([pc[0]+s_*(.15),pc[1]+.34+(.05 if q=='l' else 0),.10])@R4(eul(72,0,s_*10))@T(-b.h['foot_'+q]);lf_=float(e.leg(f)[0])
+                        return blend(K,base,lf_) if lf_>0 else blend(base,K,kn)
+                    feet[q]=kf
             W=EW[k][i]
-            if dr>0:
-                if rel is None:rel=EW[k][i-1].copy();rf=f
-                W=blend(rel,lie,ease(np.clip((f-rf)/15.,0,1),'i'))
-            SW_.append(W);hs={}
+            if dr>0 and rel is None:rel=EW[k][i-1].copy();rf=f
+            hs={}
             for q in 'lr':
                 if k=='C' and q=='l':
                     Ws=T(e.pos(f))@e.S(f)
-                    u=np.clip((f-300)/18.,0,1);Ws=blend(Ws,Pose6((0,*e.slie))(0),ease(u,'i'));SH.append(Ws);G=T(e.pos(f))@e.S(f);G=b.hand('l',G@R4(rot((0,1,0),np.pi/2))@T([0,-.07,0]),0,.9);k2=np.clip((f-300)/8.,0,1)
-                else:G=b.hand(q,EW[k][i] if rel is None else rel,0 if q=='r' else e.rear,.6);k2=dr
+                    u=np.clip((f-e.shield_off)/16.,0,1);Ws=blend(Ws,Pose6((0,*e.slie))(0),ease(u,'i'));SH.append(Ws);G=T(e.pos(f))@e.S(f);G=b.hand('l',G@R4(rot((0,1,0),np.pi/2))@T([0,-.07,0]),0,.9);k2=np.clip((f-e.shield_off)/7.,0,1)
+                else:G=b.hand(q,EW[k][i] if rel is None else rel,0 if q=='r' else e.rear,.6);k2=lm
                 def hd(D,q=q,G=G,k2=k2):
                     if k2<=0:return G
                     s=1 if q=='l' else -1
-                    t=D['spine_03']@at(b.h['upperarm_'+q],eul(-25,s*-8,0))@T([s*-.02,-.05,.08]);X=blend(G,t,k2);c=ap(X,b.h['hand_'+q])
+                    Sh=ap(D['clavicle_'+q],b.h['upperarm_'+q]);w_=b.h['hand_'+q];lg=float(e.leg(f)[0]);sw_=.05*np.sin(f*.5+s);t=T(Sh+np.array([s*(.09+.26*lg),-.10+sw_-.12*lg,-.46]))@R4(eul(-12,s*40,0))@T(-w_);X=blend(G,t,ease(k2,'s'));c=ap(X,b.h['hand_'+q])
                     g_=float(lf);zt=max(c[2],.07)*(1-g_)+np.clip(c[2],.07,.13)*g_;X=T([0,0,(zt-c[2])*k2])@X
                     return X
                 hs[q]=hd
             fw=np.array([0,-1.,0]);dn=np.array([0,.35,-1.])
-            D=b.solve(root,(e.pel(f)+bob,eul(*e.rot(f))),eul(*e.spine(f)),eul(*e.head(f)),{},hs,{'l':np.array([.75,0,0])+dn,'r':np.array([-.75,0,0])+dn},feet,{'l':fw+[.25,0,.0],'r':fw+[-.25,0,0]},curl=1-.55*dr)
+            D=b.solve(root,(pe+bob,rt),spn,eul(*e.head(f)),clv,hs,{'l':np.array([.75,0,0])+dn,'r':np.array([-.75,0,0])+dn},feet,{'l':fw+[.25,0,.0],'r':fw+[-.25,0,0]},curl=1-.55*lm)
+            if rel is not None:
+                # the weapon stays in the dying hand for five frames, then falls
+                if f-rf<5:W=D['hand_r']@np.linalg.inv(b.hand('r',rel,0,.6))@rel;loose=W
+                else:
+                    u=min((f-rf-4)/11.,1);W=blend(loose,lie,u);z0=loose[2,3];W[2,3]=max(lie[2,3],z0-(z0-lie[2,3])*min(u*1.25,1)**2)
+            SW_.append(W)
+            if k=='B' and 130<=f<=184:
+                hc=ap(D['head'],b.h['head']+np.array([0,-.02,.09]));dst=[np.linalg.norm(ap(D['hand_'+q],b.g[q][4])-hc) for q in 'rl'];mn=min(globals().get('HD',(9,0)),(min(dst),f));globals()['HD']=mn
+                if f in(134,140,146,150,158):print('hands-head',f,np.round(dst,2))
+            if k in info['wound_rest']:info['wound'].setdefault(k,[]).append(ap(D['spine_03'],np.array(info['wound_rest'][k])).tolist())
             b.key(D)
         b.bake(1);bake_obj(wp[k],SW_)
         if k=='C':bake_obj(sh,SH)
         for w in([wp[k],sh] if k=='C' else [wp[k]]):w['owner']=k
+    print('closest hand to head f130-184: %.2f at %d'%HD)
     # the dead and the ones still coming
     def pose_static(n,src,pos,yaw,pel,rt,sp,hd):
         A=clone(n,sold[src][0],sold[src][1]);b=Body(A);root=T(pos)@R4(rot((0,0,1),np.radians(yaw)))
@@ -125,6 +149,63 @@ def build(static_only=False):
             root=T(pt(f));vel=(pt(f+1)-pt(f-1))/2;fp=ft(root,vel);feet={q:T(p)@R4(y@eul(pi,0,0))@T(-np.r_[b.h['foot_'+q][:2],0]) for q,(p,y,pi) in fp.items()};W=root@WK(0)@R4(rot((1,0,0),.06*np.sin(f*.4+x)));L.append(W)
             D=b.solve(root,(np.array([0,0,-.08+.03*np.sin(f*.75+x)]),eul(10,0,0)),eul(14,0,3*np.sin(f*.37+x)),eul(-20,0,0),{},{'r':b.hand('r',W,0,.6),'l':b.hand('l',W,-.5 if w=='Spear' else -.16,.6)},{'l':np.array([.7,.3,-1]),'r':np.array([-.7,.3,-1])},feet,{'l':np.array([.2,-1,0]),'r':np.array([-.2,-1,0])});b.key(D)
         b.bake(1);bake_obj(wo,L)
+    def stain(o,name,build_mask,keys,col=(.045,.0025,.0018),rgh=.24):
+        for sl in o.material_slots:
+            m0=sl.material;k=m0.name+name;m=bpy.data.materials.get(k)
+            if not m:
+                m=m0.copy();m.name=k;n=m.node_tree.nodes;L=m.node_tree.links.new;b=n['Principled BSDF'];v=n.new('ShaderNodeValue');v.name='amount'
+                for f,x in keys:v.outputs[0].default_value=x;v.outputs[0].keyframe_insert('default_value',frame=f)
+                mk=build_mask(n,L,v.outputs[0])
+                for sock,val in(('Base Color',(*col,1)),('Roughness',rgh),('Metallic',0.)):
+                    i=b.inputs[sock];x=n.new('ShaderNodeMix');c=sock=='Base Color'
+                    if c:x.data_type='RGBA'
+                    L(mk,x.inputs[0]);A_,B_=(x.inputs[6],x.inputs[7]) if c else (x.inputs[2],x.inputs[3])
+                    if i.links:L(i.links[0].from_socket,A_)
+                    else:A_.default_value=i.default_value
+                    B_.default_value=val;L(x.outputs[2] if c else x.outputs[0],i)
+            sl.link='OBJECT';sl.material=m
+    def nm(n,L,op,a_,b_=None,cl=False):
+        q=n.new('ShaderNodeMath');q.operation=op;q.use_clamp=cl
+        for i,x in enumerate((a_,b_)):
+            if x is None:continue
+            if isinstance(x,(int,float)):q.inputs[i].default_value=x
+            else:L(x,q.inputs[i])
+        return q.outputs[0]
+    def wound(p,q_,wid):
+        def mk(n,L,amt):
+            A_=n.new('ShaderNodeAttribute');A_.attribute_name='rest';p_=Vector(p);d_=(Vector(q_)-p_);ln=d_.length;d_=d_/ln
+            sb=n.new('ShaderNodeVectorMath');sb.operation='SUBTRACT';L(A_.outputs['Vector'],sb.inputs[0]);sb.inputs[1].default_value=p_
+            dt=n.new('ShaderNodeVectorMath');dt.operation='DOT_PRODUCT';L(sb.outputs[0],dt.inputs[0]);dt.inputs[1].default_value=d_
+            t_=nm(n,L,'MINIMUM',nm(n,L,'MAXIMUM',dt.outputs['Value'],0.),ln);sc=n.new('ShaderNodeVectorMath');sc.operation='SCALE';sc.inputs[0].default_value=d_;L(t_,sc.inputs['Scale'])
+            ds=n.new('ShaderNodeVectorMath');ds.operation='DISTANCE';L(sb.outputs[0],ds.inputs[0]);L(sc.outputs[0],ds.inputs[1])
+            N_=n.new('ShaderNodeTexNoise');N_.inputs['Scale'].default_value=17;N_.inputs['Detail'].default_value=6;L(A_.outputs['Vector'],N_.inputs['Vector'])
+            e_=nm(n,L,'ADD',nm(n,L,'SUBTRACT',nm(n,L,'MULTIPLY',amt,wid),ds.outputs['Value']),nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',N_.outputs['Fac'],.5),nm(n,L,'MULTIPLY',amt,wid*1.5)))
+            return nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',e_,38.,True),.95)
+        return mk
+    for k,p_,q_,w_,t_ in(('A',(.19,-.20,1.42),(-.10,-.24,1.16),.10,85),('B',(.17,-.22,1.20),(-.16,-.24,1.14),.11,184),('C',(.10,-.21,1.38),(.07,-.24,1.27),.075,264)):
+        for o in sold[k][1]:
+            if any(x in o.name for x in('coat','skirt','belt')):stain(o,'_w'+k,wound(p_,q_,w_),((1,0.),(t_,0.),(t_+5,.35),(t_+50,1.)))
+    def smear(n,L,amt):
+        tc=n.new('ShaderNodeTexCoord');sp=n.new('ShaderNodeSeparateXYZ');L(tc.outputs['Object'],sp.inputs[0]);N_=n.new('ShaderNodeTexNoise');mp=n.new('ShaderNodeMapping');mp.inputs['Scale'].default_value=(60,60,9);L(tc.outputs['Object'],mp.inputs[0]);L(mp.outputs[0],N_.inputs['Vector']);N_.inputs['Detail'].default_value=5
+        z_=nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',sp.outputs[2],.42),2.2,True);e_=nm(n,L,'SUBTRACT',nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',amt,z_),1.15),N_.outputs['Fac']);return nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',e_,7.,True),.9)
+    stain(psw,'_blood',smear,((1,0.),(84,0.),(87,.62),(182,.50),(186,.72),(262,.60),(268,.85),(372,.70)))
+    # fires must not turn the enemy blades into torches
+    for ln in('fireL','fireR','fireFar','fireNearR'):
+        lo=bpy.data.objects[ln];cl=bpy.data.collections.new('no_'+ln)
+        for o in(wp['A'],wp['B'],wp['C']):cl.objects.link(o)
+        for co in cl.collection_objects:co.light_linking.link_state='EXCLUDE'
+        lo.light_linking.receiver_collection=cl
+        if ln in('fireFar','fireL'):
+            # the wet ground gets its own, softer and weaker copy: no blown-out reflection
+            g=env.light(ln+'_ground',lo.location[:],lo.data.energy*(.28 if ln=='fireFar' else .55),lo.data.color[:],3.2 if ln=='fireFar' else 1.5);cg=bpy.data.collections.new('only_'+ln)
+            for nme in('ground','puddles'):
+                o=bpy.data.objects[nme];cg.objects.link(o);cl.objects.link(o)
+            for co in cl.collection_objects:co.light_linking.link_state='EXCLUDE'
+            g.light_linking.receiver_collection=cg
+            if ln=='fireFar':   # the far banner cut a straight edge into the reflection
+                cb=bpy.data.collections.new('noblock_'+ln);cb.objects.link(bpy.data.objects['banC'])
+                for co in cb.collection_objects:co.light_linking.link_state='EXCLUDE'
+                g.light_linking.blocker_collection=cb
     def window(obs,a,b):
         for o in obs:
             o.animation_data_create()
@@ -144,7 +225,7 @@ def build(static_only=False):
         window(kids(n)+[bpy.data.objects[n+'_w']],238,999)
     c=bpy.data.objects.new('FPCamera',bpy.data.cameras.new('FPCamera'));S.collection.objects.link(c);S.camera=c;c.data.lens=20;c.data.sensor_width=36;c.data.clip_start=.03;c.data.clip_end=200
     q=R4(np.array([[1,0,0],[0,0,-1],[0,1,0]],float));bake_obj(c,[m@q for m in cs])
-    c.data.dof.use_dof=True;c.data.dof.aperture_fstop=3.2;fd=ch.Track((1,4.),(50,2.4),(110,2.),(128,1.6),(165,1.5),(200,2.),(230,3.),(262,1.4),(300,2.),(345,4.))
+    c.data.dof.use_dof=True;c.data.dof.aperture_fstop=5.0;fd=ch.Track((1,4.),(50,2.4),(110,2.),(128,1.6),(165,1.5),(200,2.),(230,3.),(262,1.4),(300,2.),(345,4.))
     act=c.data;act.animation_data_create();ac=bpy.data.actions.new('foc');act.animation_data.action=ac;sl=ac.slots.new(id_type='CAMERA',name='c');act.animation_data.action_slot=sl;fc=ac.layers.new('L').strips.new(type='KEYFRAME').channelbag(sl,ensure=True).fcurves;put(fc,'dof.focus_distance',0,[float(fd(f)[0]) for f in Fr])
     info['cam']=[m.tolist() for m in cs];info['lens']=20/36;json.dump(info,open('/home/user/work/gen/info.json','w'))
 def settings(w=1280,h=720,spp=24,mb=True):

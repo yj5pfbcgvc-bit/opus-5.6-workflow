@@ -1,7 +1,7 @@
 import sys;sys.path.insert(0,'/home/user/work/src')
 import bpy,numpy as np,json,os,shutil
 O='/home/user/work/ue/SourceAssets/';G='/home/user/work/gen/'
-bpy.ops.wm.open_mainfile(filepath='/home/user/work/film_v1.blend');S=bpy.context.scene;S.frame_set(1)
+bpy.ops.wm.open_mainfile(filepath='/home/user/work/film_v2.blend');S=bpy.context.scene;S.frame_set(1)
 import addon_utils;addon_utils.enable('io_scene_fbx')
 # ---- materials as plain data
 def spec(m):
@@ -62,7 +62,7 @@ def track(Ms,cam=False):
         if cam:f=F@M[:3,1];u=F@M[:3,2];R=np.stack([f,np.cross(u,f),u],1)
         L.append((F@M[:3,3]*100).round(3).tolist());A.append(rotator(R))
     return {'loc':L,'rot_rpy':np.degrees(np.unwrap(np.array(A),axis=0)).round(4).tolist()}
-info=json.load(open(G+'info_v1.json'));out={'fps':24,'frames':372,'materials':mats,'camera':track(info['cam'],True),'focal_length':20,'sensor_width':36,'weapons':{},'characters':[],'visible_from':{},'lights':[],'sparks':info['sparks'],'blood':info['blood']}
+info=json.load(open(G+'info_v2.json'));out={'fps':24,'frames':372,'materials':mats,'camera':track(info['cam'],True),'focal_length':20,'sensor_width':36,'weapons':{},'characters':[],'visible_from':{},'lights':[],'sparks':info['sparks'],'blood':info['blood']}
 W={o.name:[] for o in weap}
 for f in range(1,373):
     S.frame_set(f)
@@ -79,7 +79,7 @@ for o in weap:
     out['weapons'][o.name]={'mesh':done[key],**track(W[o.name])}
     out['visible_from'][o.name]=206 if o.name in('SabreEnemyC','Shield') else 238 if o.name.startswith('Far') else 1
 for o in bpy.data.objects:
-    if o.type=='LIGHT':out['lights'].append({'name':o.name,'type':o.data.type,'loc':(F@np.array(o.matrix_world)[:3,3]*100).round(1).tolist(),'color':list(o.data.color),'watts':o.data.energy})
+    if o.type=='LIGHT':out['lights'].append({'size':o.data.size if o.data.type=='AREA' else 0,'rot_rpy':track([(np.array(o.matrix_world)@np.array([[1,0,0,0],[0,0,1,0],[0,-1,0,0],[0,0,0,1.]])).tolist()],True)['rot_rpy'][0],'name':o.name,'type':o.data.type,'loc':(F@np.array(o.matrix_world)[:3,3]*100).round(1).tolist(),'color':list(o.data.color),'watts':o.data.energy})
 # characters: one skeletal mesh each
 for A in arms:
     new=[]
@@ -104,4 +104,16 @@ for k,L in by.items():
     bpy.context.view_layer.objects.active=L[0]
     if len(L)>1:bpy.ops.object.join()
     q=bpy.context.object;q.name='ENV_'+k;export('ENV_'+k,[q]);out['env'].append('ENV_'+k)
+# normal maps from the same heights that drive the bump in Blender (DirectX green)
+from PIL import Image
+def nmap(src,dst,ch,k):
+    im=np.asarray(Image.open(src).convert('RGB'),float)/255;hh=im[...,1] if ch else im.mean(-1)
+    dx=(np.roll(hh,-1,1)-np.roll(hh,1,1))*k;dy=(np.roll(hh,-1,0)-np.roll(hh,1,0))*k;n=np.stack([-dx,-dy,np.ones_like(hh)],-1);n/=np.linalg.norm(n,axis=-1,keepdims=True);Image.fromarray((n*127.5+127.5).astype(np.uint8)).save(dst)
+for d in mats.values():
+    t=d.get('tex')
+    if t and not d.get('alpha'):
+        d['normal']=t.rsplit('.',1)[0]+'_n.png';nmap(O+t,O+d['normal'],d.get('mask'),6. if d.get('mask') else 3.)
+nmap(O+'noise.png',O+'noise_n.png',True,5.)
+for d in mats.values():d.setdefault('normal','noise_n.png' if not d.get('alpha') else None)
+out['fires']=[[-345,-1370,0],[390,-1830,0],[-320,-3200,0]];out['wound']=info.get('wound',{})
 json.dump(out,open(O+'scene.json','w'));print('materials',len(mats),{k:v.get('tex') for k,v in mats.items()})

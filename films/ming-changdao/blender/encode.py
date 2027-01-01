@@ -8,9 +8,9 @@ def c(t,y,s,sp):
     for k,w in zip(t,ws):d.text((x,y),k,font=f,fill=255 if s>60 else 150);x+=w+sp
 c('明末長刀',270,120,34);c('第一人称战斗短片 · 动态预演',440,26,7)
 T=np.array(im,np.float32)[...,None]/255*np.array([205,214,222],np.float32)
-p=subprocess.Popen(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{W}x{H}','-r','24','-i','-','-i','/home/user/work/gen/mix.wav','-c:v','libx264','-crf','17','-preset','slow','-pix_fmt','yuv420p','-c:a','aac','-b:a','256k','-movflags','+faststart','-shortest',O+'ming_changdao_previs.mp4'],stdin=subprocess.PIPE)
+p=subprocess.Popen(['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{W}x{H}','-r','24','-i','-','-i','/home/user/work/gen/mix_v2.wav','-c:v','libx264','-crf','17','-preset','slow','-pix_fmt','yuv420p','-c:a','aac','-b:a','256k','-movflags','+faststart','-shortest',O+'ming_changdao_v2.mp4'],stdin=subprocess.PIPE)
 for f in range(1,433):
-    if f<=372:x=cv2.imread(f'{O}png/{f:04d}.png')
+    if f<=372:x=cv2.imread(f'{O}png2/{f:04d}.png')
     else:x=(T*np.clip((f-374)/12,0,1)*np.clip((432-f)/14,0,1)).astype(np.uint8)
     p.stdin.write(x.tobytes())
 p.stdin.close();print(p.wait())
