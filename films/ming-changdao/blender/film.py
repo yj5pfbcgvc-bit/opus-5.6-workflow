@@ -4,6 +4,8 @@ from rig import *
 from mathutils import Matrix,Vector
 import os
 from mocap import Clip
+from scipy.spatial.transform import Rotation as Ro_
+TIP=1.05
 USE_MOCAP=os.environ.get('MOCAP','1')=='1'
 def setm(o,m):o.matrix_world=Matrix(m.tolist())
 def clone(n,arm,obs):
@@ -25,11 +27,19 @@ def build(static_only=False):
     bpy.ops.wm.read_factory_settings(use_empty=True);S=bpy.context.scene;S.render.fps=24;S.frame_start=1;S.frame_end=ch.END
     a.M('timber',(.62,.50,.42),(.28,.22,.18),scan='medieval_wood',ts=1.15,uv='obj',rough=(.8,1.),bump=.9,grime=.6,dist=.015,wet=.1)
     env.build()
-    Fr=range(1,ch.END+1);info={'sparks':[],'blood':[],'wound':{},'wound_rest':{'A':[.13,-.16,1.43],'B':[.13,-.25,1.20],'C':[.10,-.24,1.36]}}
+    Fr=range(1,ch.END+1);info={'sparks':[],'blood':[],'wound':{},'wound_rest':{'A':[.13,-.16,1.43],'B':[.06,-.26,1.36],'C':[.10,-.24,1.36]}}
     cu=[ch.cam(f,False) for f in Fr];cs=[ch.cam(f) for f in Fr]
     PW=[cu[i]@ch.SW(f) for i,f in enumerate(Fr)]
     for i,f in enumerate(Fr):  # strain while the blades are locked
         if 135<=f<=147:PW[i]=PW[i]@T(np.array([np.sin(f*2.3),np.sin(f*3.1),np.cos(f*1.9)])*.0035)
+    wpv=json.load(open('/home/user/work/gen/wound_prev.json'))['wound']
+    for k,mode,a0,a1,b0,b1,par in ch.LOCK:
+        for f in range(a0,b1+1):
+            i=f-1;u=min(np.clip((f-a0)/(a1-a0),0,1),np.clip((b1-f)/(b1-b0),0,1));u=u*u*(3-2*u);P=np.array(wpv[k][i])-np.array([0,.075 if mode=='cut' else 0,0]);W=PW[i]
+            if mode=='cut':PW[i]=T((P-ap(W,np.array([0,.012,par])))*u)@W
+            else:
+                dp=float(par(f)[0]);h_=W[:3,3];d_=unit(P-h_);z_=W[:3,2];ax=np.cross(z_,d_);an=np.arcsin(np.clip(np.linalg.norm(ax),0,1));R_=Ro_.from_rotvec(unit(ax)*an*u).as_matrix() if an>1e-5 else np.eye(3)
+                W2=W.copy();W2[:3,:3]=R_@W[:3,:3];tgt=P-W2[:3,2]*(TIP-dp);W2[:3,3]=h_*(1-u)+tgt*u;PW[i]=W2
     en={'A':ch.A,'B':ch.B,'C':ch.C};kind={'A':'spear','B':'sabre','C':'sabre'};EW={}
     for k,e in en.items():EW[k]=[T(e.pos(f))@e.W(f) for f in Fr]
     for f,k,w in((61.5,'A',5.),(134,'B',0)):
@@ -94,7 +104,7 @@ def build(static_only=False):
                 sm=lambda a,b_:(lambda u:u*u*(3-2*u))(float(np.clip((f-a)/(b_-a),0,1)));w_=sm(*t_['win'])*(1-(sm(*t_['wout']) if t_['wout'] else 0))*t_.get('w',1.)
                 if w_<=0:continue
                 q_=cl.pose(b,t_['c0']+(f-t_['f0'])*t_['speed']);rb=lambda X,Y:blend(R4(X),R4(Y),w_)[:3,:3]
-                ws=w_*t_.get('spw',1.);rs=lambda X,Y:blend(R4(X),R4(Y),ws)[:3,:3];spn=[rs(x,y) for x,y in zip(spn,q_['spine'])];hdr=rs(hdr,q_['head'])
+                ws=w_*t_.get('spw',1.);rs=lambda X,Y:blend(R4(X),R4(Y),ws)[:3,:3];spn=[rs(x,y) for x,y in zip(spn,q_['spine'])];hdr=blend(R4(hdr),R4(q_['head']),ws*t_.get('hdw',1.))[:3,:3] if 'hdw' not in t_ else blend(R4(hdr),R4(blend(np.eye(4),R4(q_['head']),t_['hdw'])[:3,:3]),ws)[:3,:3]
                 if t_['part']=='torso':rt=rb(rt,q_['pel'][1]);continue
                 hp_=b.h['pelvis'];fa=t_.get('fa',t_['f0']);s0=cl.pose(b,t_['c0']+(fa-t_['f0'])*t_['speed'])['pel'][0]+hp_;an=e.pos(fa);Pm=T([an[0]-s0[0],an[1]-s0[1],0])
                 zs=0.
@@ -114,7 +124,7 @@ def build(static_only=False):
             for q in 'lr':
                 if k=='C' and q=='l':
                     Ws=T(e.pos(f))@e.S(f)
-                    u=np.clip((f-e.shield_off)/16.,0,1);Ws=blend(Ws,Pose6((0,*e.slie))(0),ease(u,'i'));SH.append(Ws);G=T(e.pos(f))@e.S(f);G=b.hand('l',G@R4(rot((0,1,0),np.pi/2))@T([0,-.07,0]),0,.9);k2=np.clip((f-e.shield_off)/7.,0,1)
+                    u=np.clip((f-e.shield_off)/16.,0,1);Ws=blend(Ws,Pose6((0,*e.slie))(0),ease(u,'i'));SH.append(Ws);G=T(e.pos(f))@e.S(f);G=b.hand('l',G@R4(rot((0,1,0),np.pi/2))@T([0,.0,0]),0,.9);k2=np.clip((f-e.shield_off)/7.,0,1)
                 else:G=b.hand(q,EW[k][i] if rel is None else rel,0 if q=='r' else e.rear,.6);k2=lm
                 def hd(D,q=q,G=G,k2=k2):
                     if k2<=0:return G
@@ -215,7 +225,7 @@ def build(static_only=False):
             e_=nm(n,L,'ADD',nm(n,L,'SUBTRACT',nm(n,L,'MULTIPLY',amt,wid),ds.outputs['Value']),nm(n,L,'MULTIPLY',nm(n,L,'SUBTRACT',N_.outputs['Fac'],.5),nm(n,L,'MULTIPLY',amt,wid*1.5)))
             return nm(n,L,'MULTIPLY',nm(n,L,'MULTIPLY',e_,38.,True),.95)
         return mk
-    for k,p_,q_,w_,t_ in(('A',(.19,-.20,1.42),(-.10,-.24,1.16),.10,85),('B',(.17,-.22,1.20),(-.16,-.24,1.14),.11,184),('C',(.10,-.21,1.38),(.07,-.24,1.27),.075,264)):
+    for k,p_,q_,w_,t_ in(('A',(.19,-.20,1.42),(-.10,-.24,1.16),.10,85),('B',(.17,-.21,1.38),(-.15,-.23,1.32),.11,184),('C',(.10,-.21,1.38),(.07,-.24,1.27),.075,264)):
         for o in sold[k][1]:
             if any(x in o.name for x in('coat','skirt','belt')):stain(o,'_w'+k,wound(p_,q_,w_),((1,0.),(t_,0.),(t_+5,.35),(t_+50,1.)))
     def smear(n,L,amt):

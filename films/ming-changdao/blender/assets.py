@@ -169,7 +169,7 @@ def spear(name,L=2.6,front=1.55):
 def shield(name):
     m=M('rattan',(.30,.19,.09),(.12,.07,.035),tex='rattan.png',ts=.84,rough=(.5,.8),bump=1.,dist=.008,uv='UVMap',ns=8)
     N=48;V=[];F=[];R=[]
-    for r in np.linspace(.004,.42,22):R.append([(r*np.sin(a),.10*(r/.42)**2-.10-(.05*np.exp(-(r/.07)**2)),r*np.cos(a)) for a in np.linspace(0,2*np.pi,N,endpoint=False)])
+    for r in np.linspace(.004,.42,22):R.append([(-r*np.sin(a),.10-.10*(r/.42)**2+.05*np.exp(-(r/.07)**2),r*np.cos(a)) for a in np.linspace(0,2*np.pi,N,endpoint=False)])
     V,F=loft(R,True,False);o=mesh(name,V,F,m);uv=o.data.uv_layers.new(name='UVMap')
     for l in o.data.loops:
         v=V[l.vertex_index];uv.data[l.index].uv=(v[0]+.42,v[2]+.42)

@@ -50,7 +50,7 @@ for f0,c,g in((58,5,.05),(76,6,.06),(84,10,.10),(93,8,.07),(117,14,.12),(133,9,.
     for _ in range(c):add(f0+abs(r.normal(0,3.2)),clink(),g*r.uniform(.3,1),r.uniform(-.3,.3),.3)
 # swings
 sw=lambda i:(lambda y:y/np.abs(y).max())(rd(f'swosh/swosh-{i:02d}.flac'))
-for f,i,g,p,pt in((58.5,4,.5,-.1,.8),(56,12,.35,.0,.7),(72,7,.3,.3,.75),(81,20,.75,-.1,.62),(130.5,24,.6,.05,.6),(151,24,.4,.1,.8),(172,9,.3,.4,.8),(179.5,7,.45,-.3,.7),(180,30,.75,-.1,.6),(259.5,15,.6,0,.75),(263,33,.3,-.3,.7)):add(f,bp(sw(i),80,7000),g,p,.2,pt)
+for f,i,g,p,pt in((58.5,4,.5,-.1,.8),(56,12,.35,.0,.7),(72,7,.3,.3,.75),(81,20,.75,-.1,.62),(130.5,24,.6,.05,.6),(151,24,.4,.1,.8),(172,9,.3,.4,.8),(179.5,7,.45,-.3,.7),(180,30,.75,-.1,.6),(256,15,.62,-.15,.75),(258,12,.28,.15,.7),(262.3,33,.34,-.1,.75)):add(f,bp(sw(i),80,7000),g,p,.2,pt)
 # weapons
 def crisp(y,g=2.4):return y+g*bp(y,1800,11000)
 def m(f,p,k,g,pan=0.,wet=.4,L=1.2):y=crisp(pick(p,k,L));add(f,y/np.abs(y).max(),g,pan,wet,1.,metal)
@@ -69,6 +69,9 @@ for f,g in((84.6,.62),(183.5,.66),(263,.55)):add(f,thud(85),g,0,.15);add(f,bp(pi
 for f,g,p in((110,.32,-.35),(118,.50,-.4),(211,.34,-.3),(216,.50,-.35),(290,.30,0),(315,.48,.15)):add(f,thud(60,.7),g,p,.25);add(f,step(1),.35,p,.2,.8)
 add(190,step(0),.25,-.15,.15);add(195,step(1),.25,-.2,.15)
 m(101,'wow/Axe Spear Haft on Haft.wav',0,.22,-.5);m(200,'wow/Axe Sabre Haft on Hilt.wav',0,.28,-.3);m(278,'wow/Axe Sabre Haft on Hilt.wav',1,.28,-.3);add(277,bp(sw(5),300,8000),.16,.1,.3)
+for f,g in((258.5,.62),(260,.24)):
+    add(f,thud(150,.3),g*.7,.15,.2);y=bp(pick('wow/Axe Spear Haft on Haft.wav',int(f)%2,.5),160,1900);add(f,y/np.abs(y).max(),g,.15,.25)
+    n=int(.22*SR);q=np.arange(n)/SR;y=bp(r.normal(0,1,n),500,2600)*np.exp(-q*22)*(.55+.45*np.sign(np.sin(q*2*np.pi*85)));add(f+.3,y/np.abs(y).max(),g*.3,.2,.2)
 # own breathing behind a cloth mask
 def breath(L,inn):
     n=int(L*SR);q=np.arange(n)/SR;x=r.normal(0,1,n);y=(bp(x,500,1300)*1.+bp(x,1700,2900)*.5) if inn else (bp(x,280,850)*1.3+bp(x,1100,1900)*.35);return y/np.abs(y).max()*np.sin(np.pi*np.clip(q/L,0,1)**(.55 if inn else .42))
@@ -85,4 +88,4 @@ mix=mix*.62*duck[:,None]+metal*1.15
 from scipy.ndimage import maximum_filter1d,uniform_filter1d
 mix*=10**(-.5/20)/np.percentile(np.abs(mix),99.985)  # only true peaks reach the limiter
 pk=maximum_filter1d(np.abs(mix).max(1),int(.004*SR));g=uniform_filter1d(np.minimum(1,.84/np.maximum(pk,1e-9)),int(.004*SR));mix=np.clip(mix*g[:,None],-.88,.88)
-subprocess.run(['ffmpeg','-y','-v','error','-f','f32le','-ac','2','-ar',str(SR),'-i','-','-c:a','pcm_s16le','/home/user/work/gen/mix_v3.wav'],input=mix.astype(np.float32).tobytes())
+subprocess.run(['ffmpeg','-y','-v','error','-f','f32le','-ac','2','-ar',str(SR),'-i','-','-c:a','pcm_s16le','/home/user/work/gen/mix_v4.wav'],input=mix.astype(np.float32).tobytes())

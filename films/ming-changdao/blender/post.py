@@ -38,7 +38,7 @@ def comp(C,Z,f,seed=0):
     dx=(xx-w/2)/s;dz=-(yy-h/2)/s;ln=np.sqrt(1+dx*dx+dz*dz);D=np.stack([dx,np.ones_like(dx),dz],-1)/ln[...,None]@M[:3,:3].T.astype(np.float32);el=D[...,2];az=np.arctan2(D[...,0],D[...,1])
     # fog with drifting wisps, warm where houses burn
     u=((az*150+t*9)%512).astype(np.float32);v=((-el*210+t*2)%512).astype(np.float32);n=cv2.remap(NO[0],u,v,cv2.INTER_LINEAR,borderMode=cv2.BORDER_WRAP);n2=cv2.remap(NO[1],(u*1.9+t*14)%511,(v*1.7)%511,cv2.INTER_LINEAR)
-    k=1-np.exp(-(d/24.)**1.25*(.55+.95*n));k=np.clip(k,0,1)
+    k=1-np.exp(-(d/24.)**1.25*(.55+.95*n));k=np.clip(k,0,1);q_=np.clip((d-31)/12,0,1);q_=q_*q_*(3-2*q_);k=1-(1-k)*(1-.62*q_)   # the gate opening melts into the mist
     fog=np.array([.135,.158,.185],np.float32)*(.72+.5*np.clip(el+.12,0,.6)+.35*n2)[...,None]
     fl=1+.16*np.sin(f*.61)+.1*np.sin(f*1.37)
     for p,a in FIRES:
@@ -98,11 +98,12 @@ def comp(C,Z,f,seed=0):
             if not 0<=f-tt<20:continue
             r=np.random.default_rng(80+i*10+tt);tip=lambda g:ap(ch.cam(g,False)@ch.SW(g),np.array([0,0,.82]));sw=(tip(tt+1)-tip(tt-1))*12;sp_=np.linalg.norm(sw)+1e-6;sw=sw/sp_*min(sp_,3.2)
             p=np.array(I['wound']['ABC'[i]][tt-1]);src=p;k_=r.beta(1.2,2.6,nn)[:,None]
-            gentle=i==2 and tt<t0+12;V=sw*k_*(.12 if gentle else .95)+r.normal(0,.13 if gentle else .50,(nn,3))+np.array([0,-.25,.1] if gentle else [0,0,.55]);lf=r.uniform(.3,.8,nn);wd=r.gamma(.8,1.1,nn).clip(.25,5)
+            gentle=i==2 and tt<t0+12;V=sw*k_*(.12 if gentle else .95)+r.normal(0,.13 if gentle else .50,(nn,3))+np.array([0,-.25,.1] if gentle else [0,0,.55]);lf=r.uniform(.3,.8,nn);wd=r.gamma(.7,1.5,nn).clip(.3,7)
             cut=ch.cam(t0,False)[:3,:3]@ch.SW(t0)[:3,2];off_=(cut*r.normal(0,.075,(nn,1))+r.normal(0,.018,(nn,3)))*(.35 if gentle else 1.);ps=lambda q:src+off_+V*(1-np.exp(-1.1*q))/1.1+np.array([0,0,-4.9*q*q])
-            c=cloud(ps,lf,dt,.015,wd,.05)
+            c=cloud(ps,lf,dt,.022,wd*(1.5 if i==1 else 1.),.05)
             if not c or not len(c[0]):continue
-            A_,B_,z,l,wp=c;m=np.zeros((h,w),np.float32);px=(wp*.0015*s/z).clip(.5,3.2*w/1280)
+            A_,B_,z,l,wp=c;B_=A_+(B_-A_)*((wp*7.31%1)**3.5)[:,None];   # mostly round drops, a few fast streaks
+            m=np.zeros((h,w),np.float32);px=(wp*.0017*s/z).clip(.5,5.*w/1280)
             for t_ in(1,2,3,5,7):
                 lo={1:0,2:1.5,3:2.5,5:4,7:6}[t_];hi={1:1.5,2:2.5,3:4,5:6,7:99}[t_];q=(px>=lo)&(px<hi)
                 if q.any():m=np.maximum(m,lines((h,w),A_[q],B_[q],None,np.clip(l[q]*1.5,.15,.95)*np.clip(wp[q]/1.1,.35,1.),t_))

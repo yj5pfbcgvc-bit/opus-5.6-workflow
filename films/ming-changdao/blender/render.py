@@ -6,7 +6,7 @@ for a in sys.argv[5:]:
     if '-' in a:
         r,_,s=a.partition(':');x,y=map(int,r.split('-'));L+=range(x,y+1,int(s or 1))
     else:L.append(int(a))
-bpy.ops.wm.open_mainfile(filepath='/home/user/work/film.blend');film.settings(w,h,spp);S=bpy.context.scene;S.render.use_overwrite=True
+bpy.ops.wm.open_mainfile(filepath='/home/user/work/film_v4c.blend');film.settings(w,h,spp);S=bpy.context.scene;S.render.use_overwrite=True
 bpy.app.driver_namespace  # drivers use built-in functions only
 os.makedirs(out,exist_ok=True)
 for f in L:
