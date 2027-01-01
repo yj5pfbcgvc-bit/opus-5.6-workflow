@@ -98,14 +98,14 @@ def comp(C,Z,f,seed=0):
             if not 0<=f-tt<20:continue
             r=np.random.default_rng(80+i*10+tt);tip=lambda g:ap(ch.cam(g,False)@ch.SW(g),np.array([0,0,.82]));sw=(tip(tt+1)-tip(tt-1))*12;sp_=np.linalg.norm(sw)+1e-6;sw=sw/sp_*min(sp_,3.2)
             p=np.array(I['wound']['ABC'[i]][tt-1]);src=p;k_=r.beta(1.2,2.6,nn)[:,None]
-            gentle=i==2 and tt<t0+12;V=sw*k_*(.12 if gentle else .95)+r.normal(0,.13 if gentle else .34,(nn,3))+np.array([0,-.25,.1] if gentle else [0,0,.55]);lf=r.uniform(.3,.8,nn);wd=r.gamma(1.3,1.,nn).clip(.4,5)
+            gentle=i==2 and tt<t0+12;V=sw*k_*(.12 if gentle else .95)+r.normal(0,.13 if gentle else .50,(nn,3))+np.array([0,-.25,.1] if gentle else [0,0,.55]);lf=r.uniform(.3,.8,nn);wd=r.gamma(.8,1.1,nn).clip(.25,5)
             cut=ch.cam(t0,False)[:3,:3]@ch.SW(t0)[:3,2];off_=(cut*r.normal(0,.075,(nn,1))+r.normal(0,.018,(nn,3)))*(.35 if gentle else 1.);ps=lambda q:src+off_+V*(1-np.exp(-1.1*q))/1.1+np.array([0,0,-4.9*q*q])
-            c=cloud(ps,lf,dt,.024,wd,.05)
+            c=cloud(ps,lf,dt,.015,wd,.05)
             if not c or not len(c[0]):continue
-            A_,B_,z,l,wp=c;m=np.zeros((h,w),np.float32);px=(wp*.0022*s/z).clip(.6,4.5*w/1280)
+            A_,B_,z,l,wp=c;m=np.zeros((h,w),np.float32);px=(wp*.0015*s/z).clip(.5,3.2*w/1280)
             for t_ in(1,2,3,5,7):
                 lo={1:0,2:1.5,3:2.5,5:4,7:6}[t_];hi={1:1.5,2:2.5,3:4,5:6,7:99}[t_];q=(px>=lo)&(px<hi)
-                if q.any():m=np.maximum(m,lines((h,w),A_[q],B_[q],None,np.clip(l[q]*1.5,.15,.95),t_))
+                if q.any():m=np.maximum(m,lines((h,w),A_[q],B_[q],None,np.clip(l[q]*1.5,.15,.95)*np.clip(wp[q]/1.1,.35,1.),t_))
             m=np.clip(cv2.GaussianBlur(m,(0,0),.6),0,.94)
             if f-tt<5:
                 g,z=proj(ps(dt)[:30],f,w,h);ms=np.zeros((h,w),np.float32)
